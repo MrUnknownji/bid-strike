@@ -18,14 +18,20 @@ export async function GET(request: NextRequest) {
         const limit = parseInt(searchParams.get('limit') || '50');
 
         const now = new Date();
-        await Auction.updateMany(
-            { seller: payload.userId, status: 'scheduled', startTime: { $lte: now }, endTime: { $gt: now } },
-            { status: 'active' }
-        );
-        await Auction.updateMany(
-            { seller: payload.userId, status: 'active', endTime: { $lte: now } },
-            { status: 'ended' }
-        );
+        await Auction.bulkWrite([
+            {
+                updateMany: {
+                    filter: { seller: payload.userId, status: 'scheduled', startTime: { $lte: now }, endTime: { $gt: now } } as any,
+                    update: { status: 'active' }
+                }
+            },
+            {
+                updateMany: {
+                    filter: { seller: payload.userId, status: 'active', endTime: { $lte: now } } as any,
+                    update: { status: 'ended' }
+                }
+            }
+        ]);
 
         const query: Record<string, unknown> = { seller: payload.userId };
 
