@@ -21,13 +21,13 @@ export async function GET(request: NextRequest) {
         await Auction.bulkWrite([
             {
                 updateMany: {
-                    filter: { seller: payload.userId, status: 'scheduled', startTime: { $lte: now }, endTime: { $gt: now } },
+                    filter: { seller: payload.userId, status: 'scheduled', startTime: { $lte: now }, endTime: { $gt: now } } as any,
                     update: { status: 'active' }
                 }
             },
             {
                 updateMany: {
-                    filter: { seller: payload.userId, status: 'active', endTime: { $lte: now } },
+                    filter: { seller: payload.userId, status: 'active', endTime: { $lte: now } } as any,
                     update: { status: 'ended' }
                 }
             }
