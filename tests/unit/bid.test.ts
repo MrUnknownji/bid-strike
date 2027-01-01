@@ -1,115 +1,81 @@
-import { expect, test, describe, mock, beforeEach } from 'bun:test';
-import { NextRequest } from 'next/server';
+import { expect, test, describe } from 'bun:test';
+import { getMinimumBid, sanitizeBidForClient } from '@/lib/services/bidEngine';
+import { signAccessToken, signRefreshToken, verifyToken } from '@/lib/utils/auth';
+import {
+    escapeRegex,
+    isSafeHttpUrl,
+    isValidObjectId,
+    parseBoundedInt,
+} from '@/lib/utils/security';
 
-// 1. Setup Mocks
-const mockBidFindOne = mock(() => Promise.resolve({
-    bidder: 'prev-winner-id',
-    toString: () => 'prev-bid-doc'
-}));
-const mockBidUpdateMany = mock(() => Promise.resolve());
-const mockBidFindOneAndUpdate = mock(() => Promise.resolve({
-    bidder: 'prev-winner-id',
-    toString: () => 'prev-bid-doc'
-}));
-const mockBidCreate = mock((data: Record<string, unknown>) => Promise.resolve({ ...data, _id: 'new-bid-id' }));
-const mockBidFind = mock(() => ({
-    sort: () => Promise.resolve([])
-}));
+describe('Bid Engine Helpers', () => {
+    test('getMinimumBid allows startingPrice on first bid and adds increment afterward', () => {
+        expect(
+            getMinimumBid({
+                startingPrice: 100,
+                currentPrice: 100,
+                bidIncrement: 10,
+                totalBids: 0,
+            })
+        ).toBe(100);
 
-mock.module('@/lib/db/Bid', () => ({
-    default: {
-        findOne: mockBidFindOne,
-        updateMany: mockBidUpdateMany,
-        create: mockBidCreate,
-        findOneAndUpdate: mockBidFindOneAndUpdate,
-        find: mockBidFind,
-    }
-}));
+        expect(
+            getMinimumBid({
+                startingPrice: 100,
+                currentPrice: 100,
+                bidIncrement: 10,
+                totalBids: 1,
+            })
+        ).toBe(110);
 
-const mockAuctionFindById = mock(() => Promise.resolve({
-    _id: 'auction-123',
-    status: 'active',
-    endTime: new Date(Date.now() + 100000), // Future date
-    seller: 'seller-id',
-    currentPrice: 100,
-    bidIncrement: 10,
-    title: 'Test Auction',
-    toString: () => 'auction-doc'
-}));
-const mockAuctionFindByIdAndUpdate = mock(() => Promise.resolve());
-
-mock.module('@/lib/db/Auction', () => ({
-    default: {
-        findById: mockAuctionFindById,
-        findByIdAndUpdate: mockAuctionFindByIdAndUpdate,
-    }
-}));
-
-mock.module('@/lib/db/database', () => ({
-    default: async () => {},
-    connectDB: async () => {},
-}));
-
-mock.module('@/lib/middleware/auth', () => ({
-    getTokenFromRequest: () => ({ userId: 'user-123' }),
-}));
-
-const notifyOutbidMock = mock(() => Promise.resolve());
-mock.module('@/lib/services/notificationService', () => ({
-    notifyOutbid: notifyOutbidMock,
-}));
-
-describe('Bid API POST', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let POST: any;
-
-    beforeEach(async () => {
-        // Reset mocks
-        mockBidFindOne.mockClear();
-        mockBidUpdateMany.mockClear();
-        mockBidFindOneAndUpdate.mockClear();
-        mockBidCreate.mockClear();
-        mockAuctionFindById.mockClear();
-        mockAuctionFindByIdAndUpdate.mockClear();
-        notifyOutbidMock.mockClear();
-
-        // Import module
-        // We use a slight delay or just verify if re-import works,
-        // but typically modules are cached.
-        // Since we mock modules before, it should be fine.
-        const routeModule = await import('@/app/api/bids/route');
-        POST = routeModule.POST;
+        expect(
+            getMinimumBid({
+                startingPrice: 50,
+                currentPrice: 125.5,
+                bidIncrement: 5,
+                totalBids: 4,
+            })
+        ).toBe(130.5);
     });
 
-    test('should optimize sequential DB calls using findOneAndUpdate', async () => {
-        const req = new NextRequest('http://localhost:3000/api/bids', {
-            method: 'POST',
-            body: JSON.stringify({
-                auctionId: 'auction-123',
-                amount: 150
-            })
+    test('sanitizeBidForClient strips private maxAutoBidAmount and ipAddress fields', () => {
+        const sanitized = sanitizeBidForClient({
+            _id: 'bid-1',
+            amount: 150,
+            isAutoBid: false,
+            isWinning: true,
+            maxAutoBidAmount: 500,
+            ipAddress: '203.0.113.10',
         });
 
-        const res = await POST(req);
+        expect(sanitized.amount).toBe(150);
+        expect(sanitized.isWinning).toBe(true);
+        expect(sanitized.maxAutoBidAmount).toBeUndefined();
+        expect(sanitized.ipAddress).toBeUndefined();
+    });
+});
 
-        // If the request fails, logging the error might help
-        if (res.status !== 201) {
-            const error = await res.json();
-            console.error('API Error:', error);
-        }
+describe('Auth & Security Utilities', () => {
+    test('access and refresh tokens cannot be substituted for one another', () => {
+        const payload = { userId: '507f1f77bcf86cd799439011', email: 'test@example.com', role: 'user' };
+        const accessToken = signAccessToken(payload);
+        const refreshToken = signRefreshToken(payload);
 
-        const data = await res.json();
+        expect(verifyToken(accessToken, 'access')?.userId).toBe(payload.userId);
+        expect(verifyToken(accessToken, 'refresh')).toBeNull();
 
-        expect(res.status).toBe(201);
-        expect(data.message).toBe('Bid placed successfully');
+        expect(verifyToken(refreshToken, 'refresh')?.userId).toBe(payload.userId);
+        expect(verifyToken(refreshToken, 'access')).toBeNull();
+    });
 
-        // Verify the optimization
-        // These assertions confirm we switched to findOneAndUpdate
-        expect(mockBidFindOneAndUpdate).toHaveBeenCalled();
-        expect(mockBidFindOne).not.toHaveBeenCalled();
-        expect(mockBidUpdateMany).not.toHaveBeenCalled();
-
-        // Verify notification was sent
-        expect(notifyOutbidMock).toHaveBeenCalled();
+    test('security validators sanitize regex, objectIds, bounds, and URLs', () => {
+        expect(escapeRegex('camera (v2).*+$')).toBe('camera \\(v2\\)\\.\\*\\+\\$');
+        expect(isValidObjectId('507f1f77bcf86cd799439011')).toBe(true);
+        expect(isValidObjectId('not-an-id')).toBe(false);
+        expect(parseBoundedInt('999', 12, 1, 48)).toBe(48);
+        expect(parseBoundedInt('-5', 12, 1, 48)).toBe(1);
+        expect(parseBoundedInt('abc', 12, 1, 48)).toBe(12);
+        expect(isSafeHttpUrl('https://res.cloudinary.com/demo/image.jpg')).toBe(true);
+        expect(isSafeHttpUrl('javascript:alert(1)')).toBe(false);
     });
 });

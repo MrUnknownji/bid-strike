@@ -2,32 +2,31 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db/database';
 import User from '@/lib/db/User';
 import Auction from '@/lib/db/Auction';
-import { getTokenFromRequest } from '@/lib/middleware/auth';
+import { requireAdmin } from '@/lib/middleware/auth';
+import { updateAuctionStatuses } from '@/lib/services/auction-updater';
 
 export async function GET(request: NextRequest) {
     try {
-        const payload = getTokenFromRequest(request);
-        if (!payload || payload.role !== 'admin') {
-            return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
-        }
+        const auth = await requireAdmin(request);
+        if ('error' in auth) return auth.error;
 
         await connectDB();
+        await updateAuctionStatuses();
 
-        const totalUsers = await User.countDocuments();
-        const totalAuctions = await Auction.countDocuments();
-        const activeAuctions = await Auction.countDocuments({ status: 'active' });
-        const completedAuctions = await Auction.countDocuments({ status: 'sold' });
-
-        const recentUsers = await User.find()
-            .sort('-createdAt')
-            .limit(5)
-            .select('username email createdAt');
-
-        const recentAuctions = await Auction.find()
-            .sort('-createdAt')
-            .limit(5)
-            .populate('seller', 'username')
-            .select('title currentPrice status createdAt');
+        const [totalUsers, totalAuctions, activeAuctions, completedAuctions, recentUsers, recentAuctions] =
+            await Promise.all([
+                User.countDocuments(),
+                Auction.countDocuments(),
+                Auction.countDocuments({ status: 'active' }),
+                Auction.countDocuments({ status: 'sold' }),
+                User.find().sort('-createdAt').limit(5).select('username email createdAt').lean(),
+                Auction.find()
+                    .sort('-createdAt')
+                    .limit(5)
+                    .populate('seller', 'username')
+                    .select('title currentPrice status createdAt')
+                    .lean(),
+            ]);
 
         return NextResponse.json({
             stats: {

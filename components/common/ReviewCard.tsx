@@ -68,7 +68,7 @@ export default function ReviewCard({ review }: ReviewCardProps) {
                                 href={`/auctions/${review.auction._id}`}
                                 className="text-xs text-primary hover:underline mt-2 inline-block"
                             >
-                                for "{review.auction.title}"
+                                for &ldquo;{review.auction.title}&rdquo;
                             </Link>
                         )}
                     </div>

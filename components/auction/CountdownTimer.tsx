@@ -3,76 +3,84 @@
 import { useEffect, useState } from 'react';
 
 interface CountdownTimerProps {
-  endTime: string;
-  onEnd?: () => void;
+    endTime: string;
+    onEnd?: () => void;
 }
 
-const TimeBox = ({ value, label, isUrgent }: { value: number | string; label: string; isUrgent: boolean }) => (
-  <div className={`relative overflow-hidden px-3 py-2 rounded-lg text-center min-w-[52px] transition-all duration-300 ${isUrgent
-      ? 'bg-destructive/10 border border-destructive/30'
-      : 'bg-muted/60 border border-border/50'
-    }`}>
-    <span className={`text-xl font-bold font-mono tabular-nums transition-colors ${isUrgent ? 'text-destructive' : 'text-foreground'
-      }`}>
-      {typeof value === 'number' ? String(value).padStart(2, '0') : value}
-    </span>
-    <span className="text-[10px] block text-muted-foreground uppercase tracking-wider mt-0.5 font-medium">
-      {label}
-    </span>
-  </div>
-);
+function computeRemaining(endTime: string) {
+    const end = new Date(endTime).getTime();
+    const diff = end - Date.now();
 
-export default function CountdownTimer({ endTime, onEnd }: CountdownTimerProps) {
-  const [timeLeft, setTimeLeft] = useState({ days: 0, hours: 0, minutes: 0, seconds: 0 });
-  const [isEnded, setIsEnded] = useState(false);
-  const [isUrgent, setIsUrgent] = useState(false);
+    if (diff <= 0 || Number.isNaN(diff)) {
+        return { days: 0, hours: 0, minutes: 0, seconds: 0, isEnded: true, isUrgent: false };
+    }
 
-  useEffect(() => {
-    const calculateTimeLeft = () => {
-      const end = new Date(endTime).getTime();
-      const now = Date.now();
-      const diff = end - now;
-
-      if (diff <= 0) {
-        setIsEnded(true);
-        onEnd?.();
-        return { days: 0, hours: 0, minutes: 0, seconds: 0 };
-      }
-
-      setIsUrgent(diff < 3600000);
-
-      return {
+    return {
         days: Math.floor(diff / (1000 * 60 * 60 * 24)),
         hours: Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60)),
         minutes: Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60)),
         seconds: Math.floor((diff % (1000 * 60)) / 1000),
-      };
+        isEnded: false,
+        isUrgent: diff < 3600000,
     };
+}
 
-    setTimeLeft(calculateTimeLeft());
-
-    const timer = setInterval(() => {
-      setTimeLeft(calculateTimeLeft());
-    }, 1000);
-
-    return () => clearInterval(timer);
-  }, [endTime, onEnd]);
-
-  if (isEnded) {
+function TimeBox({ value, label, isUrgent }: { value: number; label: string; isUrgent: boolean }) {
     return (
-      <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-destructive/10 text-destructive">
-        <div className="w-2 h-2 rounded-full bg-destructive" />
-        <span className="font-semibold text-sm tracking-wide">Ended</span>
-      </div>
+        <div
+            className={`px-2.5 py-1.5 rounded-md text-center min-w-[48px] border ${
+                isUrgent
+                    ? 'bg-[var(--live)]/10 border-[var(--live)]/30'
+                    : 'bg-muted/70 border-border'
+            }`}
+        >
+            <span
+                suppressHydrationWarning
+                className={`text-lg font-semibold font-mono tabular-nums block leading-tight ${
+                    isUrgent ? 'text-[var(--live)]' : 'text-foreground'
+                }`}
+            >
+                {String(value).padStart(2, '0')}
+            </span>
+            <span className="text-[11px] block text-muted-foreground leading-none mt-0.5">
+                {label}
+            </span>
+        </div>
     );
-  }
+}
 
-  return (
-    <div className="flex gap-1.5">
-      {timeLeft.days > 0 && <TimeBox value={timeLeft.days} label="days" isUrgent={isUrgent} />}
-      <TimeBox value={timeLeft.hours} label="hrs" isUrgent={isUrgent} />
-      <TimeBox value={timeLeft.minutes} label="min" isUrgent={isUrgent} />
-      <TimeBox value={timeLeft.seconds} label="sec" isUrgent={isUrgent} />
-    </div>
-  );
+export default function CountdownTimer({ endTime, onEnd }: CountdownTimerProps) {
+    const [state, setState] = useState(() => computeRemaining(endTime));
+
+    useEffect(() => {
+        const update = () => {
+            const next = computeRemaining(endTime);
+            setState(next);
+            if (next.isEnded) {
+                onEnd?.();
+            }
+        };
+
+        update();
+        const timer = setInterval(update, 1000);
+        return () => clearInterval(timer);
+    }, [endTime, onEnd]);
+
+    if (state.isEnded) {
+        return (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-muted text-muted-foreground border border-border">
+                <span className="w-2 h-2 rounded-full bg-muted-foreground/60" />
+                <span className="font-medium text-sm">Ended</span>
+            </div>
+        );
+    }
+
+    return (
+        <div className="flex gap-1.5" aria-label="Time remaining">
+            {state.days > 0 && <TimeBox value={state.days} label="d" isUrgent={state.isUrgent} />}
+            <TimeBox value={state.hours} label="h" isUrgent={state.isUrgent} />
+            <TimeBox value={state.minutes} label="m" isUrgent={state.isUrgent} />
+            <TimeBox value={state.seconds} label="s" isUrgent={state.isUrgent} />
+        </div>
+    );
 }

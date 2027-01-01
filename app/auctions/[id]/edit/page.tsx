@@ -13,7 +13,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
-import { AlertCircle, ArrowLeft, Loader2, ImageIcon, Tag, Calendar, Clock } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Loader2, ImageIcon, Tag, Clock } from 'lucide-react';
 import Link from 'next/link';
 import ImageUploader from '@/components/common/ImageUploader';
 import ImagePreview from '@/components/common/ImagePreview';
@@ -33,135 +33,6 @@ const DAYS = Array.from({ length: 31 }, (_, i) => (i + 1).toString());
 const HOURS = Array.from({ length: 24 }, (_, i) => i.toString().padStart(2, '0'));
 const MINUTES = ['00', '15', '30', '45'];
 
-const MemoizedImageUploader = memo(({ onImagesSelect }: { onImagesSelect: (files: File[]) => void }) => (
-    <ImageUploader onImagesSelect={onImagesSelect} maxFiles={10} />
-));
-
-const MemoizedImagePreview = memo(({ images, thumbnailId, onThumbnailChange, onRemove }: any) => (
-    <ImagePreview
-        images={images}
-        thumbnailId={thumbnailId}
-        onThumbnailChange={onThumbnailChange}
-        onRemove={onRemove}
-    />
-));
-
-const DateTimeRow = memo(({
-    label,
-    prefix,
-    values,
-    onDateChange,
-    years
-}: {
-    label: string;
-    prefix: 'start' | 'end';
-    values: any;
-    onDateChange: (field: string, value: string) => void;
-    years: string[];
-}) => (
-    <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-sm font-medium w-14 shrink-0">{label}</span>
-        <Select value={values[`${prefix}Month`]} onValueChange={(v) => onDateChange(`${prefix}Month`, v)}>
-            <SelectTrigger className="w-[85px]">
-                <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-                {MONTHS.map((m, i) => (
-                    <SelectItem key={m} value={(i + 1).toString()}>{m}</SelectItem>
-                ))}
-            </SelectContent>
-        </Select>
-        <Select value={values[`${prefix}Day`]} onValueChange={(v) => onDateChange(`${prefix}Day`, v)}>
-            <SelectTrigger className="w-[70px]">
-                <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-                {DAYS.map((d) => (
-                    <SelectItem key={d} value={d}>{d}</SelectItem>
-                ))}
-            </SelectContent>
-        </Select>
-        <Select value={values[`${prefix}Year`]} onValueChange={(v) => onDateChange(`${prefix}Year`, v)}>
-            <SelectTrigger className="w-[100px]">
-                <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-                {years.map((y) => (
-                    <SelectItem key={y} value={y}>{y}</SelectItem>
-                ))}
-            </SelectContent>
-        </Select>
-        <span className="text-muted-foreground w-4 text-center">at</span>
-        <Select value={values[`${prefix}Hour`]} onValueChange={(v) => onDateChange(`${prefix}Hour`, v)}>
-            <SelectTrigger className="w-[70px]">
-                <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-                {HOURS.map((h) => (
-                    <SelectItem key={h} value={h}>{h}</SelectItem>
-                ))}
-            </SelectContent>
-        </Select>
-        <span className="text-muted-foreground">:</span>
-        <Select value={values[`${prefix}Minute`]} onValueChange={(v) => onDateChange(`${prefix}Minute`, v)}>
-            <SelectTrigger className="w-[70px]">
-                <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-                {MINUTES.map((m) => (
-                    <SelectItem key={m} value={m}>{m}</SelectItem>
-                ))}
-            </SelectContent>
-        </Select>
-    </div>
-));
-
-const CategorySelects = memo(({ categories, selectedCategory, selectedSubcategory, onCategoryChange, onSubcategoryChange }: any) => (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="space-y-1">
-            <Label className="text-sm">Category</Label>
-            <Select
-                value={selectedCategory}
-                onValueChange={onCategoryChange}
-            >
-                <SelectTrigger>
-                    <SelectValue placeholder="Select category" />
-                </SelectTrigger>
-                <SelectContent className="z-[60]">
-                    {categories.length > 0 ? (
-                        categories.map((cat: any) => (
-                            <SelectItem key={cat._id} value={cat._id}>{cat.name}</SelectItem>
-                        ))
-                    ) : (
-                        <SelectItem value="empty_categories">No categories found</SelectItem>
-                    )}
-                </SelectContent>
-            </Select>
-        </div>
-        {selectedCategory && selectedCategory !== 'empty_categories' && categories.find((c: any) => c._id === selectedCategory)?.subcategories.length ? (
-            <div className="space-y-1">
-                <Label className="text-sm">Subcategory</Label>
-                <Select
-                    value={selectedSubcategory}
-                    onValueChange={onSubcategoryChange}
-                >
-                    <SelectTrigger>
-                        <SelectValue placeholder="Select subcategory" />
-                    </SelectTrigger>
-                    <SelectContent className="z-[60]">
-                        {categories.find((c: any) => c._id === selectedCategory)?.subcategories.map((sub: any) => (
-                            <SelectItem key={sub._id} value={sub._id}>{sub.name}</SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
-            </div>
-        ) : null}
-        <div className="col-span-1 md:col-span-2">
-            <SuggestionDialog />
-        </div>
-    </div>
-));
-
 interface Category {
     _id: string;
     name: string;
@@ -174,6 +45,190 @@ interface PreviewImage {
     url: string;
     isExisting?: boolean;
 }
+
+interface ScheduleState {
+    startMonth: string;
+    startDay: string;
+    startYear: string;
+    startHour: string;
+    startMinute: string;
+    endMonth: string;
+    endDay: string;
+    endYear: string;
+    endHour: string;
+    endMinute: string;
+}
+
+interface EditableAuction {
+    title: string;
+    description: string;
+    condition?: string;
+    startingPrice: number;
+    bidIncrement: number;
+    status: string;
+    totalBids: number;
+    startTime: string;
+    endTime: string;
+    images?: string[];
+    thumbnailIndex?: number;
+    category?: { _id: string; parent?: string };
+}
+
+const MemoizedImageUploader = memo(function EditImageUploader({
+    onImagesSelect,
+}: {
+    onImagesSelect: (files: File[]) => void;
+}) {
+    return <ImageUploader onImagesSelect={onImagesSelect} maxFiles={10} />;
+});
+
+const MemoizedImagePreview = memo(function EditImagePreview({
+    images,
+    thumbnailId,
+    onThumbnailChange,
+    onRemove,
+}: {
+    images: PreviewImage[];
+    thumbnailId: string | null;
+    onThumbnailChange: (id: string) => void;
+    onRemove: (id: string) => void;
+}) {
+    return (
+        <ImagePreview
+            images={images}
+            thumbnailId={thumbnailId}
+            onThumbnailChange={onThumbnailChange}
+            onRemove={onRemove}
+        />
+    );
+});
+
+const DateTimeRow = memo(function EditDateTimeRow({
+    label,
+    prefix,
+    values,
+    onDateChange,
+    years,
+}: {
+    label: string;
+    prefix: 'start' | 'end';
+    values: ScheduleState;
+    onDateChange: (field: keyof ScheduleState, value: string) => void;
+    years: string[];
+}) {
+    return (
+        <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-sm font-medium w-14 shrink-0">{label}</span>
+            <Select value={values[`${prefix}Month`]} onValueChange={(v) => onDateChange(`${prefix}Month`, v)}>
+                <SelectTrigger className="w-[85px]">
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                    {MONTHS.map((m, i) => (
+                        <SelectItem key={m} value={(i + 1).toString()}>{m}</SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+            <Select value={values[`${prefix}Day`]} onValueChange={(v) => onDateChange(`${prefix}Day`, v)}>
+                <SelectTrigger className="w-[70px]">
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                    {DAYS.map((d) => (
+                        <SelectItem key={d} value={d}>{d}</SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+            <Select value={values[`${prefix}Year`]} onValueChange={(v) => onDateChange(`${prefix}Year`, v)}>
+                <SelectTrigger className="w-[100px]">
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                    {years.map((y) => (
+                        <SelectItem key={y} value={y}>{y}</SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+            <span className="text-muted-foreground w-4 text-center">at</span>
+            <Select value={values[`${prefix}Hour`]} onValueChange={(v) => onDateChange(`${prefix}Hour`, v)}>
+                <SelectTrigger className="w-[70px]">
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                    {HOURS.map((h) => (
+                        <SelectItem key={h} value={h}>{h}</SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+            <span className="text-muted-foreground">:</span>
+            <Select value={values[`${prefix}Minute`]} onValueChange={(v) => onDateChange(`${prefix}Minute`, v)}>
+                <SelectTrigger className="w-[70px]">
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                    {MINUTES.map((m) => (
+                        <SelectItem key={m} value={m}>{m}</SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+        </div>
+    );
+});
+
+const CategorySelects = memo(function EditCategorySelects({
+    categories,
+    selectedCategory,
+    selectedSubcategory,
+    onCategoryChange,
+    onSubcategoryChange,
+}: {
+    categories: Category[];
+    selectedCategory: string;
+    selectedSubcategory: string;
+    onCategoryChange: (v: string) => void;
+    onSubcategoryChange: (v: string) => void;
+}) {
+    const activeCat = categories.find((c) => c._id === selectedCategory);
+    return (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-1">
+                <Label className="text-sm">Category</Label>
+                <Select value={selectedCategory} onValueChange={onCategoryChange}>
+                    <SelectTrigger>
+                        <SelectValue placeholder="Select category" />
+                    </SelectTrigger>
+                    <SelectContent className="z-[60]">
+                        {categories.length > 0 ? (
+                            categories.map((cat) => (
+                                <SelectItem key={cat._id} value={cat._id}>{cat.name}</SelectItem>
+                            ))
+                        ) : (
+                            <SelectItem value="empty_categories">No categories found</SelectItem>
+                        )}
+                    </SelectContent>
+                </Select>
+            </div>
+            {selectedCategory && selectedCategory !== 'empty_categories' && activeCat?.subcategories.length ? (
+                <div className="space-y-1">
+                    <Label className="text-sm">Subcategory</Label>
+                    <Select value={selectedSubcategory} onValueChange={onSubcategoryChange}>
+                        <SelectTrigger>
+                            <SelectValue placeholder="Select subcategory" />
+                        </SelectTrigger>
+                        <SelectContent className="z-[60]">
+                            {activeCat.subcategories.map((sub) => (
+                                <SelectItem key={sub._id} value={sub._id}>{sub.name}</SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
+            ) : null}
+            <div className="col-span-1 md:col-span-2">
+                <SuggestionDialog />
+            </div>
+        </div>
+    );
+});
 
 export default function EditAuctionPage() {
     const router = useRouter();
@@ -216,7 +271,7 @@ export default function EditAuctionPage() {
         endMinute: '00',
     });
 
-    const checkEditability = useCallback((auc: any) => {
+    const checkEditability = useCallback((auc: EditableAuction) => {
         const now = new Date();
         const startTime = new Date(auc.startTime);
         const minutesUntilStart = (startTime.getTime() - now.getTime()) / (1000 * 60);
@@ -366,7 +421,7 @@ export default function EditAuctionPage() {
         setSelectedSubcategory(v);
     }, []);
 
-    const handleDateChange = useCallback((field: string, value: string) => {
+    const handleDateChange = useCallback((field: keyof ScheduleState, value: string) => {
         setSchedule(prev => ({ ...prev, [field]: value }));
     }, []);
 

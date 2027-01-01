@@ -1,35 +1,39 @@
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db/database';
 import Auction from '@/lib/db/Auction';
-import { getTokenFromRequest } from '@/lib/middleware/auth';
+import { requireAdmin } from '@/lib/middleware/auth';
+import { escapeRegex, isValidObjectId, parseBoundedInt } from '@/lib/utils/security';
+
+const ALLOWED_STATUSES = new Set(['draft', 'scheduled', 'active', 'ended', 'sold', 'cancelled']);
 
 export async function GET(request: NextRequest) {
     try {
-        const payload = getTokenFromRequest(request);
-        if (!payload || payload.role !== 'admin') {
-            return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
-        }
+        const auth = await requireAdmin(request);
+        if ('error' in auth) return auth.error;
 
         await connectDB();
 
         const { searchParams } = new URL(request.url);
-        const page = parseInt(searchParams.get('page') || '1');
-        const limit = parseInt(searchParams.get('limit') || '20');
+        const page = parseBoundedInt(searchParams.get('page'), 1, 1, 500);
+        const limit = parseBoundedInt(searchParams.get('limit'), 20, 1, 100);
         const status = searchParams.get('status') || '';
-        const search = searchParams.get('search') || '';
+        const search = (searchParams.get('search') || '').trim().slice(0, 80);
 
         const query: Record<string, unknown> = {};
-        if (status) query.status = status;
-        if (search) query.title = { $regex: search, $options: 'i' };
+        if (status && ALLOWED_STATUSES.has(status)) query.status = status;
+        if (search) query.title = { $regex: escapeRegex(search), $options: 'i' };
 
-        const total = await Auction.countDocuments(query);
-        const auctions = await Auction.find(query)
-            .populate('seller', 'username')
-            .populate('category', 'name')
-            .select('title currentPrice status isFeatured startTime endTime createdAt images')
-            .sort('-createdAt')
-            .skip((page - 1) * limit)
-            .limit(limit);
+        const [total, auctions] = await Promise.all([
+            Auction.countDocuments(query),
+            Auction.find(query)
+                .populate('seller', 'username')
+                .populate('category', 'name')
+                .select('title currentPrice status isFeatured startTime endTime createdAt images')
+                .sort('-createdAt')
+                .skip((page - 1) * limit)
+                .limit(limit)
+                .lean(),
+        ]);
 
         return NextResponse.json({
             auctions,
@@ -48,20 +52,19 @@ export async function GET(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
     try {
-        const payload = getTokenFromRequest(request);
-        if (!payload || payload.role !== 'admin') {
-            return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
-        }
+        const auth = await requireAdmin(request);
+        if ('error' in auth) return auth.error;
 
         await connectDB();
-        const body = await request.json();
-        const { auctionId, action } = body;
+        const body = await request.json().catch(() => null);
+        const auctionId = body?.auctionId;
+        const action = body?.action;
 
-        if (!auctionId || !action) {
-            return NextResponse.json({ error: 'Auction ID and action are required' }, { status: 400 });
+        if (!isValidObjectId(auctionId) || typeof action !== 'string') {
+            return NextResponse.json({ error: 'Valid Auction ID and action are required' }, { status: 400 });
         }
 
-        let update = {};
+        let update: Record<string, unknown> = {};
         switch (action) {
             case 'feature':
                 update = { isFeatured: true };
@@ -92,17 +95,15 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
     try {
-        const payload = getTokenFromRequest(request);
-        if (!payload || payload.role !== 'admin') {
-            return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
-        }
+        const auth = await requireAdmin(request);
+        if ('error' in auth) return auth.error;
 
         await connectDB();
         const { searchParams } = new URL(request.url);
         const auctionId = searchParams.get('id');
 
-        if (!auctionId) {
-            return NextResponse.json({ error: 'Auction ID is required' }, { status: 400 });
+        if (!isValidObjectId(auctionId)) {
+            return NextResponse.json({ error: 'Valid Auction ID is required' }, { status: 400 });
         }
 
         const auction = await Auction.findByIdAndDelete(auctionId);

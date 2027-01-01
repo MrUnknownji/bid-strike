@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db/database';
 import User from '@/lib/db/User';
 import { getTokenFromRequest } from '@/lib/middleware/auth';
+import { isValidObjectId } from '@/lib/utils/security';
 
 export async function GET(request: NextRequest) {
     try {
@@ -10,29 +11,22 @@ export async function GET(request: NextRequest) {
             return NextResponse.json({ liked: false, watching: false });
         }
 
-        await connectDB();
-
         const { searchParams } = new URL(request.url);
         const auctionId = searchParams.get('auctionId');
 
-        if (!auctionId) {
-            return NextResponse.json({ error: 'Auction ID required' }, { status: 400 });
+        if (!isValidObjectId(auctionId)) {
+            return NextResponse.json({ error: 'Valid Auction ID required' }, { status: 400 });
         }
 
-        const user = await User.findById(payload.userId);
+        await connectDB();
+
+        const user = await User.findById(payload.userId).select('likedAuctions watchlist').lean();
         if (!user) {
             return NextResponse.json({ liked: false, watching: false });
         }
 
-        const likedArray = user.likedAuctions || [];
-        const watchlistArray = user.watchlist || [];
-
-        const liked = likedArray.some(
-            (id: { toString: () => string }) => id.toString() === auctionId
-        );
-        const watching = watchlistArray.some(
-            (id: { toString: () => string }) => id.toString() === auctionId
-        );
+        const liked = (user.likedAuctions || []).some((id) => id.toString() === auctionId);
+        const watching = (user.watchlist || []).some((id) => id.toString() === auctionId);
 
         return NextResponse.json({ liked, watching });
     } catch (error) {

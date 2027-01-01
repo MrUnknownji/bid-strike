@@ -62,7 +62,7 @@ export default function PublicProfilePage({ params }: { params: Promise<{ id: st
         return (
             <div className="max-w-4xl mx-auto px-4 py-16 text-center">
                 <h1 className="text-2xl font-bold mb-4">User Not Found</h1>
-                <p className="text-muted-foreground">This user profile doesn't exist.</p>
+                <p className="text-muted-foreground">This user profile does not exist.</p>
             </div>
         );
     }

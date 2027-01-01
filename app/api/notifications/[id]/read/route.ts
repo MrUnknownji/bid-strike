@@ -1,23 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db/database';
 import Notification from '@/lib/db/Notification';
-import { getTokenFromRequest } from '@/lib/middleware/auth';
+import { getAuthenticatedUser } from '@/lib/middleware/auth';
+import { isValidObjectId } from '@/lib/utils/security';
 
 export async function PUT(
     request: NextRequest,
     { params }: { params: Promise<{ id: string }> }
 ) {
     try {
-        const payload = getTokenFromRequest(request);
-        if (!payload) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        const auth = await getAuthenticatedUser(request);
+        if ('error' in auth) return auth.error;
+
+        const { id } = await params;
+        if (!isValidObjectId(id)) {
+            return NextResponse.json({ error: 'Invalid notification ID' }, { status: 400 });
         }
 
         await connectDB();
-        const { id } = await params;
 
         const notification = await Notification.findOneAndUpdate(
-            { _id: id, user: payload.userId },
+            { _id: id, user: auth.user._id },
             { isRead: true },
             { new: true }
         );

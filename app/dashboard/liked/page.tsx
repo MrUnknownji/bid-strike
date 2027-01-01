@@ -83,7 +83,7 @@ export default function LikedAuctionsPage() {
                         <Heart className="w-6 h-6 text-primary fill-primary" />
                         Liked Auctions
                     </h1>
-                    <p className="text-muted-foreground text-sm">Auctions you've liked</p>
+                    <p className="text-muted-foreground text-sm">Auctions you&apos;ve saved</p>
                 </div>
             </div>
 
@@ -111,7 +111,7 @@ export default function LikedAuctionsPage() {
                         {auctions.map((auction) => (
                             <Card
                                 key={auction._id}
-                                className="overflow-hidden cursor-pointer hover:ring-2 hover:ring-primary/20 transition-all group"
+                                className="p-0 gap-0 overflow-hidden cursor-pointer hover:ring-2 hover:ring-primary/20 transition-all group"
                                 onClick={() => router.push(`/auctions/${auction._id}`)}
                             >
                                 <div className="h-40 bg-muted relative overflow-hidden">

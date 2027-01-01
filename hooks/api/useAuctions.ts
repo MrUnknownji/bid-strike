@@ -8,7 +8,7 @@ async function fetchWithAuth(url: string, options: RequestInit = {}) {
         ...options.headers,
     };
 
-    const response = await fetch(url, { ...options, headers });
+    const response = await fetch(url, { ...options, headers, credentials: 'same-origin' });
 
     if (!response.ok) {
         const error = await response.json().catch(() => ({ error: 'Request failed' }));
@@ -23,7 +23,7 @@ export function useAuction(id: string | undefined) {
         queryKey: ['auction', id],
         queryFn: () => fetchWithAuth(`/api/auctions/${id}`),
         enabled: !!id,
-        staleTime: 1000 * 30,
+        staleTime: 1000 * 15,
     });
 }
 
@@ -51,11 +51,11 @@ export function useAuctions(params: UseAuctionsParams = {}) {
     return useQuery({
         queryKey: ['auctions', params],
         queryFn: () => fetchWithAuth(`/api/auctions?${searchParams.toString()}`),
-        staleTime: 1000 * 30,
+        staleTime: 1000 * 20,
     });
 }
 
-export function useMyAuctions(params: { limit?: number; status?: string } = {}) {
+export function useMyAuctions(params: { limit?: number; status?: string } = {}, enabled = true) {
     const searchParams = new URLSearchParams();
     Object.entries(params).forEach(([key, value]) => {
         if (value !== undefined) {
@@ -66,7 +66,8 @@ export function useMyAuctions(params: { limit?: number; status?: string } = {}) 
     return useQuery({
         queryKey: ['myAuctions', params],
         queryFn: () => fetchWithAuth(`/api/auctions/my?${searchParams.toString()}`),
-        staleTime: 1000 * 30,
+        enabled,
+        staleTime: 1000 * 20,
     });
 }
 
@@ -74,14 +75,26 @@ export function usePlaceBid() {
     const queryClient = useQueryClient();
 
     return useMutation({
-        mutationFn: ({ auctionId, amount }: { auctionId: string; amount: number }) =>
-            fetchWithAuth(`/api/auctions/${auctionId}/bid`, {
+        mutationFn: ({
+            auctionId,
+            amount,
+            maxAutoBidAmount,
+            buyNow,
+        }: {
+            auctionId: string;
+            amount?: number;
+            maxAutoBidAmount?: number;
+            buyNow?: boolean;
+        }) =>
+            fetchWithAuth('/api/bids', {
                 method: 'POST',
-                body: JSON.stringify({ amount }),
+                body: JSON.stringify({ auctionId, amount, maxAutoBidAmount, buyNow }),
             }),
         onSuccess: (_, variables) => {
             queryClient.invalidateQueries({ queryKey: ['auction', variables.auctionId] });
             queryClient.invalidateQueries({ queryKey: ['auctions'] });
+            queryClient.invalidateQueries({ queryKey: ['userBids'] });
+            queryClient.invalidateQueries({ queryKey: ['wonAuctions'] });
         },
     });
 }

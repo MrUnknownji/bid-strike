@@ -8,7 +8,7 @@ async function fetchWithAuth(url: string, options: RequestInit = {}) {
         ...options.headers,
     };
 
-    const response = await fetch(url, { ...options, headers });
+    const response = await fetch(url, { ...options, headers, credentials: 'same-origin' });
 
     if (!response.ok) {
         const error = await response.json().catch(() => ({ error: 'Request failed' }));
@@ -18,10 +18,11 @@ async function fetchWithAuth(url: string, options: RequestInit = {}) {
     return response.json();
 }
 
-export function useLikedAuctions() {
+export function useLikedAuctions(enabled = true) {
     return useQuery({
         queryKey: ['likedAuctions'],
         queryFn: () => fetchWithAuth('/api/user/like'),
+        enabled,
         staleTime: 1000 * 60,
     });
 }
@@ -42,10 +43,11 @@ export function useToggleLike() {
     });
 }
 
-export function useWatchlist() {
+export function useWatchlist(enabled = true) {
     return useQuery({
         queryKey: ['watchlist'],
         queryFn: () => fetchWithAuth('/api/user/watchlist'),
+        enabled,
         staleTime: 1000 * 60,
     });
 }
@@ -66,19 +68,21 @@ export function useToggleWatchlist() {
     });
 }
 
-export function useUserBids() {
+export function useUserBids(enabled = true) {
     return useQuery({
         queryKey: ['userBids'],
-        queryFn: () => fetchWithAuth('/api/user/bids'),
-        staleTime: 1000 * 30,
+        queryFn: () => fetchWithAuth('/api/bids'),
+        enabled,
+        staleTime: 1000 * 20,
     });
 }
 
-export function useUserWonAuctions() {
+export function useUserWonAuctions(enabled = true) {
     return useQuery({
         queryKey: ['wonAuctions'],
         queryFn: () => fetchWithAuth('/api/auctions/won'),
-        staleTime: 1000 * 60,
+        enabled,
+        staleTime: 1000 * 30,
     });
 }
 

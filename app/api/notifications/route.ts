@@ -1,31 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db/database';
 import Notification from '@/lib/db/Notification';
-import { getTokenFromRequest } from '@/lib/middleware/auth';
+import { getAuthenticatedUser } from '@/lib/middleware/auth';
+import { parseBoundedInt } from '@/lib/utils/security';
 
 export async function GET(request: NextRequest) {
     try {
-        const payload = getTokenFromRequest(request);
-        if (!payload) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        const auth = await getAuthenticatedUser(request);
+        if ('error' in auth) return auth.error;
 
         await connectDB();
 
         const { searchParams } = new URL(request.url);
-        const page = parseInt(searchParams.get('page') || '1');
-        const limit = parseInt(searchParams.get('limit') || '20');
+        const page = parseBoundedInt(searchParams.get('page'), 1, 1, 200);
+        const limit = parseBoundedInt(searchParams.get('limit'), 20, 1, 50);
 
-        const notifications = await Notification.find({ user: payload.userId })
-            .populate('relatedAuction', 'title images')
-            .sort('-createdAt')
-            .skip((page - 1) * limit)
-            .limit(limit);
-
-        const unreadCount = await Notification.countDocuments({
-            user: payload.userId,
-            isRead: false,
-        });
+        const [notifications, unreadCount] = await Promise.all([
+            Notification.find({ user: auth.user._id })
+                .populate('relatedAuction', 'title images')
+                .sort('-createdAt')
+                .skip((page - 1) * limit)
+                .limit(limit)
+                .lean(),
+            Notification.countDocuments({
+                user: auth.user._id,
+                isRead: false,
+            }),
+        ]);
 
         return NextResponse.json({ notifications, unreadCount });
     } catch (error) {
@@ -36,15 +37,13 @@ export async function GET(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
     try {
-        const payload = getTokenFromRequest(request);
-        if (!payload) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        const auth = await getAuthenticatedUser(request);
+        if ('error' in auth) return auth.error;
 
         await connectDB();
 
         await Notification.updateMany(
-            { user: payload.userId, isRead: false },
+            { user: auth.user._id, isRead: false },
             { isRead: true }
         );
 

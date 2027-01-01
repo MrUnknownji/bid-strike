@@ -39,6 +39,20 @@ export function formatTimeRemaining(endTime: Date | string): string {
     return `${minutes}m`;
 }
 
+export function getAuctionTimeState(endTime: Date | string, status: string) {
+    const now = Date.now();
+    const endMs = new Date(endTime).getTime();
+    const isTimeExpired = endMs <= now;
+    const isEnded =
+        status === 'ended' ||
+        status === 'sold' ||
+        status === 'cancelled' ||
+        isTimeExpired;
+    const isScheduled = status === 'scheduled' && !isTimeExpired;
+    const isEndingSoon = !isEnded && !isScheduled && endMs - now < 3600000;
+    return { isEnded, isScheduled, isEndingSoon, remainingText: isEnded ? 'Ended' : formatTimeRemaining(endTime) };
+}
+
 export function slugify(text: string): string {
     return text
         .toLowerCase()

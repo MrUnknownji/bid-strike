@@ -1,6 +1,7 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db/database';
 import Category from '@/lib/db/Category';
+import { requireAdmin } from '@/lib/middleware/auth';
 
 const CATEGORIES = [
     {
@@ -80,21 +81,22 @@ const CATEGORIES = [
         name: 'Other',
         slug: 'other',
         order: 99,
-        subcategories: [
-            { name: 'Miscellaneous', slug: 'miscellaneous' },
-        ],
+        subcategories: [{ name: 'Miscellaneous', slug: 'miscellaneous' }],
     },
 ];
 
-export async function POST() {
+export async function POST(request: NextRequest) {
     try {
+        const auth = await requireAdmin(request);
+        if ('error' in auth) return auth.error;
+
         await connectDB();
 
         const existingCount = await Category.countDocuments();
         if (existingCount > 0) {
             return NextResponse.json({
                 message: 'Categories already seeded',
-                count: existingCount
+                count: existingCount,
             });
         }
 
@@ -119,7 +121,7 @@ export async function POST() {
         const total = await Category.countDocuments();
         return NextResponse.json({
             message: 'Categories seeded successfully',
-            count: total
+            count: total,
         });
     } catch (error) {
         console.error('Seed categories error:', error);

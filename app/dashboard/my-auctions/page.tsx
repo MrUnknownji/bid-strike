@@ -176,7 +176,7 @@ export default function MyAuctionsPage() {
                         {auctions.map((auction) => (
                             <Card
                                 key={auction._id}
-                                className="overflow-hidden group cursor-pointer hover:ring-2 hover:ring-primary/20 transition-all h-full"
+                                className="p-0 gap-0 overflow-hidden group cursor-pointer hover:ring-2 hover:ring-primary/20 transition-all h-full"
                                 onClick={() => handleCardClick(auction._id)}
                             >
                                 <div className="h-40 bg-muted relative overflow-hidden">
@@ -249,7 +249,7 @@ export default function MyAuctionsPage() {
                             Delete Auction
                         </DialogTitle>
                         <DialogDescription>
-                            Are you sure you want to delete "{auctionToDelete?.title}"? This action cannot be undone.
+                            Are you sure you want to delete &ldquo;{auctionToDelete?.title}&rdquo;? This action cannot be undone.
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
