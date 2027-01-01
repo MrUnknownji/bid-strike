@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
-import { resolveSafeSocketUrl } from '@/lib/utils/security';
+import { resolveSafeSocketUrl } from '@/lib/utils/socketUrl';
 
 export interface BidUpdate {
     amount: number;

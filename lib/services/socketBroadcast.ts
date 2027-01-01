@@ -1,5 +1,5 @@
 import { getJwtSecret } from '@/lib/utils/auth';
-import { isLocalhostHost } from '@/lib/utils/security';
+import { isLocalhostHost } from '@/lib/utils/socketUrl';
 import crypto from 'crypto';
 
 export interface BidBroadcastPayload {
