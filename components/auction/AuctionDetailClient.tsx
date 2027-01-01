@@ -121,10 +121,17 @@ export default function AuctionDetailClient({ id, initialAuction }: AuctionDetai
         );
     }
 
-    const effectivePrice = liveOverrides.price ?? auction.currentPrice;
-    const effectiveTotalBids = liveOverrides.totalBids ?? auction.totalBids;
-    const effectiveEndTime = liveOverrides.endTime ?? auction.endTime;
-    const effectiveStatus = liveOverrides.status ?? auction.status;
+    const effectivePrice = Math.max(auction.currentPrice, liveOverrides.price ?? 0);
+    const effectiveTotalBids = Math.max(auction.totalBids, liveOverrides.totalBids ?? 0);
+    const effectiveEndTime =
+        liveOverrides.endTime &&
+        new Date(liveOverrides.endTime).getTime() > new Date(auction.endTime).getTime()
+            ? liveOverrides.endTime
+            : auction.endTime;
+    const effectiveStatus =
+        auction.status === 'sold' || auction.status === 'ended' || auction.status === 'cancelled'
+            ? auction.status
+            : (liveOverrides.status ?? auction.status);
 
     const isEnded =
         new Date(effectiveEndTime) <= new Date() ||
@@ -134,6 +141,13 @@ export default function AuctionDetailClient({ id, initialAuction }: AuctionDetai
 
     const isOwner = Boolean(user && auction.seller._id === user.id);
     const isWinner = Boolean(user && auction.winner?._id === user.id && isEnded);
+
+    const handleCountdownEnd = () => {
+        setTimeout(() => {
+            queryClient.invalidateQueries({ queryKey: ['auction', id] });
+            setBidRefreshTrigger((prev) => prev + 1);
+        }, 400);
+    };
 
     const canEdit = () => {
         if (!isOwner) return false;
@@ -358,8 +372,15 @@ export default function AuctionDetailClient({ id, initialAuction }: AuctionDetai
                             </p>
                         </div>
                         <div className="sm:text-right">
-                            <p className="text-xs text-muted-foreground mb-1.5">Time remaining</p>
-                            <CountdownTimer endTime={effectiveEndTime} />
+                            <p className="text-xs text-muted-foreground mb-1.5">
+                                {isEnded ? 'Status' : 'Time remaining'}
+                            </p>
+                            <CountdownTimer
+                                endTime={effectiveEndTime}
+                                onEnd={handleCountdownEnd}
+                                isClosed={isEnded}
+                                closedLabel={effectiveStatus === 'sold' ? 'Sold' : 'Ended'}
+                            />
                         </div>
                     </div>
 

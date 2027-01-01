@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
+import { resolveSafeSocketUrl } from '@/lib/utils/security';
 
 export interface BidUpdate {
     amount: number;
@@ -43,16 +44,23 @@ export function useSocket({
     useEffect(() => {
         if (!enabled || !auctionId) return;
 
-        const configuredUrl = process.env.NEXT_PUBLIC_SOCKET_URL?.trim();
+        const safeUrl =
+            typeof window !== 'undefined'
+                ? resolveSafeSocketUrl(process.env.NEXT_PUBLIC_SOCKET_URL, {
+                      hostname: window.location.hostname,
+                      protocol: window.location.protocol,
+                  })
+                : null;
+
         let socket: Socket | null = null;
 
-        if (configuredUrl) {
-            socket = io(configuredUrl, {
+        if (safeUrl) {
+            socket = io(safeUrl, {
                 transports: ['websocket', 'polling'],
                 reconnection: true,
-                reconnectionAttempts: 5,
-                reconnectionDelay: 1500,
-                reconnectionDelayMax: 10000,
+                reconnectionAttempts: Infinity,
+                reconnectionDelay: 1000,
+                reconnectionDelayMax: 8000,
                 timeout: 5000,
             });
             socketRef.current = socket;
@@ -60,6 +68,8 @@ export function useSocket({
             socket.on('connect', () => {
                 setMode('connected');
                 socket?.emit('join-auction', auctionId);
+                // Re-sync state immediately after initial connect or reconnect
+                onPollRefreshRef.current?.();
             });
 
             socket.on('bid-update', (bid: BidUpdate) => {
@@ -77,10 +87,6 @@ export function useSocket({
             socket.on('connect_error', () => {
                 setMode('polling');
             });
-
-            socket.io.on('reconnect_failed', () => {
-                setMode('polling');
-            });
         }
 
         // Resilient polling fallback whenever WebSocket is not actively connected
@@ -88,7 +94,7 @@ export function useSocket({
             if (!socketRef.current?.connected) {
                 onPollRefreshRef.current?.();
             }
-        }, 8000);
+        }, 5000);
 
         return () => {
             clearInterval(pollInterval);

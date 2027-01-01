@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -51,8 +51,14 @@ export default function BidSection({
     const [lastBidder, setLastBidder] = useState<string | null>(null);
     const [autoBidEnabled, setAutoBidEnabled] = useState(false);
     const [maxAutoBid, setMaxAutoBid] = useState('');
+    const prevPriceRef = useRef(currentPrice);
 
     useEffect(() => {
+        if (currentPrice > prevPriceRef.current) {
+            setSuccess('');
+            setLastBidder(null);
+        }
+        prevPriceRef.current = currentPrice;
         setPrice(currentPrice);
         setBidCount(totalBids);
         const nextMin = totalBids === 0 ? startingPrice : Number((currentPrice + bidIncrement).toFixed(2));
@@ -67,6 +73,7 @@ export default function BidSection({
 
     const handleBidUpdate = useCallback(
         (bid: BidUpdate) => {
+            prevPriceRef.current = Math.max(prevPriceRef.current, bid.amount);
             setPrice(bid.amount);
             if (bid.totalBids !== undefined) {
                 setBidCount(bid.totalBids);
@@ -141,6 +148,7 @@ export default function BidSection({
 
             const updatedPrice = Number(data.currentPrice ?? payload.amount ?? price);
             const updatedTotal = Number(data.totalBids ?? bidCount + 1);
+            prevPriceRef.current = Math.max(prevPriceRef.current, updatedPrice);
             setPrice(updatedPrice);
             setBidCount(updatedTotal);
             setBidAmount((updatedPrice + bidIncrement).toFixed(2));

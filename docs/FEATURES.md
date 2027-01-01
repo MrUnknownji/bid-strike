@@ -10,6 +10,6 @@
 
 ## Documented Limits (No Simulated Claims)
 1. **No Live Card Processing by Default**: Live Stripe keys are rejected unless `ALLOW_LIVE_STRIPE=true` is explicitly configured in production.
-2. **External WebSocket Hosting**: Vercel serverless does not run `server/socket.ts`; live push requires deploying `server/socket.ts` separately, otherwise clients automatically use 8-second polling.
+2. **External WebSocket Hosting**: Vercel serverless does not run `server/socket.ts`; live push requires deploying `server/socket.ts` separately, otherwise clients automatically use 5-second live polling (never falling back to `localhost`).
 3. **Optional Cloudinary Uploads**: Local file uploads require Cloudinary environment configuration; direct `https://` image URLs work without Cloudinary.
 4. **In-Memory Rate Limiter**: Works per Node/Bun instance; horizontal multi-instance deployments should back rate limiting with Redis.

@@ -18,7 +18,7 @@ Browser (Next.js App Router + React Query)
    └── Realtime Sync (hooks/useSocket.ts)
            ├── Primary: Socket.io server (server/socket.ts)
            │      └── Receives HMAC-SHA256 signed broadcasts from POST /api/bids
-           └── Fallback: 8-second HTTP polling when WebSocket host is unavailable
+           └── Fallback: 5-second HTTP polling when WebSocket host is unavailable or disconnected
 ```
 
 ## Key Architectural Decisions
@@ -52,4 +52,4 @@ BidStrike solves this in `lib/services/bidEngine.ts`:
 
 ### 5. SEO & Indexing Architecture
 - Public pages (`/`, `/auctions`, `/auctions/[id]`, `/faq`, `/contact`, `/terms`, `/privacy`) are server-rendered with semantic headings, canonical URLs, OpenGraph metadata, and factual JSON-LD (`Organization`, `WebSite`, `Product`/`Offer`, `FAQPage`).
-- Private routes (`/dashboard/*`, `/admin/*`, `/profile`, `/checkout/*`, `/login`, `/register`) carry `robots: { index: false, follow: false }` and are disallowed in `app/robots.ts`.
+- Private and user-scoped routes (`/dashboard/*`, `/admin/*`, `/profile`, `/checkout/*`, `/users/*`, `/login`, `/register`, `/auctions/create`, `/auctions/*/edit`, `/api/*`) carry HTTP `X-Robots-Tag: noindex, nofollow` headers (`next.config.ts`), page-level `robots: { index: false, follow: false }` metadata, and `disallow` rules in `app/robots.ts`.

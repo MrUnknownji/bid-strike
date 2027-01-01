@@ -5,6 +5,8 @@ import { useEffect, useState } from 'react';
 interface CountdownTimerProps {
     endTime: string;
     onEnd?: () => void;
+    isClosed?: boolean;
+    closedLabel?: string;
 }
 
 function computeRemaining(endTime: string) {
@@ -49,10 +51,17 @@ function TimeBox({ value, label, isUrgent }: { value: number; label: string; isU
     );
 }
 
-export default function CountdownTimer({ endTime, onEnd }: CountdownTimerProps) {
+export default function CountdownTimer({
+    endTime,
+    onEnd,
+    isClosed = false,
+    closedLabel = 'Ended',
+}: CountdownTimerProps) {
     const [state, setState] = useState(() => computeRemaining(endTime));
 
     useEffect(() => {
+        if (isClosed) return;
+
         const update = () => {
             const next = computeRemaining(endTime);
             setState(next);
@@ -64,13 +73,13 @@ export default function CountdownTimer({ endTime, onEnd }: CountdownTimerProps) 
         update();
         const timer = setInterval(update, 1000);
         return () => clearInterval(timer);
-    }, [endTime, onEnd]);
+    }, [endTime, onEnd, isClosed]);
 
-    if (state.isEnded) {
+    if (isClosed || state.isEnded) {
         return (
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-muted text-muted-foreground border border-border">
                 <span className="w-2 h-2 rounded-full bg-muted-foreground/60" />
-                <span className="font-medium text-sm">Ended</span>
+                <span className="font-medium text-sm">{isClosed ? closedLabel : 'Ended'}</span>
             </div>
         );
     }

@@ -6,6 +6,7 @@ import {
     isSafeHttpUrl,
     isValidObjectId,
     parseBoundedInt,
+    resolveSafeSocketUrl,
 } from '@/lib/utils/security';
 
 describe('Bid Engine Helpers', () => {
@@ -77,5 +78,19 @@ describe('Auth & Security Utilities', () => {
         expect(parseBoundedInt('abc', 12, 1, 48)).toBe(12);
         expect(isSafeHttpUrl('https://res.cloudinary.com/demo/image.jpg')).toBe(true);
         expect(isSafeHttpUrl('javascript:alert(1)')).toBe(false);
+    });
+
+    test('resolveSafeSocketUrl blocks localhost and insecure sockets on public HTTPS origins', () => {
+        const prodOrigin = { hostname: 'bid-strike.vercel.app', protocol: 'https:' };
+        const localOrigin = { hostname: 'localhost', protocol: 'http:' };
+
+        expect(resolveSafeSocketUrl(undefined, prodOrigin)).toBeNull();
+        expect(resolveSafeSocketUrl('', prodOrigin)).toBeNull();
+        expect(resolveSafeSocketUrl('http://localhost:3001', prodOrigin)).toBeNull();
+        expect(resolveSafeSocketUrl('http://127.0.0.1:3001', prodOrigin)).toBeNull();
+        expect(resolveSafeSocketUrl('http://ws.example.com', prodOrigin)).toBeNull();
+        expect(resolveSafeSocketUrl('https://ws.example.com/', prodOrigin)).toBe('https://ws.example.com');
+
+        expect(resolveSafeSocketUrl('http://localhost:3001', localOrigin)).toBe('http://localhost:3001');
     });
 });
