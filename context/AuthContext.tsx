@@ -3,25 +3,31 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 
-interface User {
+export interface AuthUser {
     id: string;
     username: string;
     email?: string;
+    firstName?: string;
+    lastName?: string;
+    avatar?: string;
     role?: 'user' | 'admin';
+    totalAuctionsWon?: number;
+    totalAuctionsListed?: number;
+    rating?: number;
 }
 
 interface AuthContextType {
-    user: User | null;
+    user: AuthUser | null;
     isLoading: boolean;
-    login: (token: string, user: User) => void;
-    logout: () => void;
+    login: (token: string, user: AuthUser) => void;
+    logout: () => Promise<void>;
     refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-    const [user, setUser] = useState<User | null>(null);
+    const [user, setUser] = useState<AuthUser | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const router = useRouter();
 
@@ -36,19 +42,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
             const res = await fetch('/api/auth/me', {
                 headers: { Authorization: `Bearer ${token}` },
+                credentials: 'same-origin',
             });
 
             if (res.ok) {
                 const data = await res.json();
                 setUser(data.user);
                 localStorage.setItem('user', JSON.stringify(data.user));
-            } else {
-                localStorage.removeItem('accessToken');
-                localStorage.removeItem('user');
-                setUser(null);
+                return;
             }
-        } catch {
+
+            // Attempt silent token refresh before signing the user out
+            if (res.status === 401) {
+                const refreshRes = await fetch('/api/auth/refresh', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                }).catch(() => null);
+
+                if (refreshRes && refreshRes.ok) {
+                    const refreshData = await refreshRes.json();
+                    if (refreshData.accessToken && refreshData.user) {
+                        localStorage.setItem('accessToken', refreshData.accessToken);
+                        localStorage.setItem('user', JSON.stringify(refreshData.user));
+                        setUser(refreshData.user);
+                        return;
+                    }
+                }
+            }
+
+            localStorage.removeItem('accessToken');
+            localStorage.removeItem('user');
             setUser(null);
+        } catch {
+            // Keep existing cached session on transient network failure
         } finally {
             setIsLoading(false);
         }
@@ -83,32 +109,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         };
 
         window.addEventListener('storage', handleStorageChange);
-        // Custom event for same-tab updates if needed (though context methods handle this)
         window.addEventListener('auth-update', loadUser);
 
-        // Check auth status every minute
+        // Keep 15-minute access token fresh during long bidding sessions
         const interval = setInterval(() => {
             const token = localStorage.getItem('accessToken');
             if (token) refreshUser();
-        }, 60000);
+        }, 5 * 60 * 1000);
 
         return () => {
             window.removeEventListener('storage', handleStorageChange);
             window.removeEventListener('auth-update', loadUser);
             clearInterval(interval);
         };
-    }, []);
+    }, [refreshUser]);
 
-    const login = useCallback((token: string, userData: User) => {
+    const login = useCallback((token: string, userData: AuthUser) => {
         localStorage.setItem('accessToken', token);
         localStorage.setItem('user', JSON.stringify(userData));
         setUser(userData);
     }, []);
 
-    const logout = useCallback(() => {
+    const logout = useCallback(async () => {
         localStorage.removeItem('accessToken');
         localStorage.removeItem('user');
         setUser(null);
+        try {
+            await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+        } catch {
+            // Ignore network error on logout
+        }
         router.push('/');
     }, [router]);
 

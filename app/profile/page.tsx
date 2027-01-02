@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import AvatarPicker from '@/components/common/AvatarPicker';
+import { uploadToCloudinary } from '@/lib/utils/cloudinary';
 import { User, Mail, Phone, CheckCircle, AlertCircle } from 'lucide-react';
 
 interface UserData {
@@ -45,6 +46,7 @@ export default function ProfilePage() {
             try {
                 const res = await fetch('/api/auth/me', {
                     headers: { Authorization: `Bearer ${token}` },
+                    credentials: 'same-origin',
                 });
 
                 if (!res.ok) {
@@ -78,14 +80,21 @@ export default function ProfilePage() {
         const token = localStorage.getItem('accessToken');
 
         try {
-            const avatarValue = typeof avatar === 'string' ? avatar : 'custom-upload';
+            let avatarValue: string | undefined;
+            if (typeof avatar === 'string') {
+                avatarValue = avatar;
+            } else {
+                const uploaded = await uploadToCloudinary(avatar);
+                avatarValue = uploaded.url;
+            }
 
             const res = await fetch('/api/users', {
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json',
-                    Authorization: `Bearer ${token}`,
+                    ...(token && { Authorization: `Bearer ${token}` }),
                 },
+                credentials: 'same-origin',
                 body: JSON.stringify({
                     ...formData,
                     avatar: avatarValue,
@@ -95,13 +104,17 @@ export default function ProfilePage() {
             const data = await res.json();
 
             if (!res.ok) {
-                setMessage({ type: 'error', text: data.error || 'Failed to update' });
+                setMessage({ type: 'error', text: data.error || 'Failed to update profile' });
                 return;
             }
 
+            if (avatarValue) setAvatar(avatarValue);
             setMessage({ type: 'success', text: 'Profile updated successfully' });
-        } catch {
-            setMessage({ type: 'error', text: 'Something went wrong' });
+        } catch (err) {
+            setMessage({
+                type: 'error',
+                text: err instanceof Error ? err.message : 'Something went wrong',
+            });
         } finally {
             setIsSaving(false);
         }
@@ -123,17 +136,21 @@ export default function ProfilePage() {
 
     return (
         <div className="max-w-2xl mx-auto px-4 py-10">
-            <div className="mb-10">
-                <h1 className="text-2xl font-bold tracking-tight mb-2">Your Profile</h1>
-                <p className="text-muted-foreground text-sm">Manage your account settings and preferences</p>
+            <div className="mb-8">
+                <h1 className="font-display text-3xl font-semibold tracking-tight mb-1.5">Your profile</h1>
+                <p className="text-muted-foreground text-sm">
+                    Manage your account details and public seller identity.
+                </p>
             </div>
 
             {message.text && (
                 <div
-                    className={`flex items-center gap-2 p-4 mb-6 text-sm rounded-lg animate-in fade-in slide-in-from-top-2 ${message.type === 'error'
-                        ? 'text-destructive bg-destructive/10'
-                        : 'text-primary bg-primary/10'
-                        }`}
+                    role="status"
+                    className={`flex items-center gap-2 p-4 mb-6 text-sm rounded-lg border ${
+                        message.type === 'error'
+                            ? 'text-destructive bg-destructive/10 border-destructive/20'
+                            : 'text-[var(--success)] bg-[var(--success)]/10 border-[var(--success)]/20'
+                    }`}
                 >
                     {message.type === 'error' ? (
                         <AlertCircle className="w-4 h-4 flex-shrink-0" />
@@ -145,10 +162,12 @@ export default function ProfilePage() {
             )}
 
             <form onSubmit={handleSubmit} className="space-y-6">
-                <Card className="border-border/50">
+                <Card className="border-border">
                     <CardHeader className="pb-4">
-                        <CardTitle className="text-base">Profile Picture</CardTitle>
-                        <CardDescription className="text-xs">Upload a custom photo or choose from defaults</CardDescription>
+                        <CardTitle className="text-base">Profile picture</CardTitle>
+                        <CardDescription className="text-xs">
+                            Upload a photo (requires Cloudinary config) or choose a preset avatar
+                        </CardDescription>
                     </CardHeader>
                     <CardContent>
                         <AvatarPicker
@@ -159,58 +178,56 @@ export default function ProfilePage() {
                     </CardContent>
                 </Card>
 
-                <Card className="border-border/50">
+                <Card className="border-border">
                     <CardHeader className="pb-4">
                         <CardTitle className="flex items-center gap-2 text-base">
-                            <User className="w-5 h-5 text-primary" />
-                            Account Information
+                            <User className="w-4 h-4 text-primary" />
+                            Account credentials
                         </CardTitle>
                     </CardHeader>
-                    <CardContent className="space-y-4">
-                        <div className="grid grid-cols-2 gap-4">
-                            <div className="space-y-1">
-                                <p className="text-xs text-muted-foreground">Username</p>
-                                <p className="font-medium">{user.username}</p>
-                            </div>
-                            <div className="space-y-1">
-                                <p className="text-xs text-muted-foreground flex items-center gap-1">
-                                    <Mail className="w-3 h-3" /> Email
-                                </p>
-                                <p className="font-medium">{user.email}</p>
-                            </div>
+                    <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="space-y-1">
+                            <p className="text-xs text-muted-foreground">Username</p>
+                            <p className="font-medium text-sm">{user.username}</p>
+                        </div>
+                        <div className="space-y-1">
+                            <p className="text-xs text-muted-foreground flex items-center gap-1">
+                                <Mail className="w-3 h-3" /> Email
+                            </p>
+                            <p className="font-medium text-sm">{user.email}</p>
                         </div>
                     </CardContent>
                 </Card>
 
-                <Card className="border-border/50">
+                <Card className="border-border">
                     <CardHeader className="pb-4">
-                        <CardTitle className="text-base">Personal Details</CardTitle>
+                        <CardTitle className="text-base">Personal details</CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-4">
-                        <div className="grid grid-cols-2 gap-4">
-                            <div className="space-y-2">
-                                <Label htmlFor="firstName">First Name</Label>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="space-y-1.5">
+                                <Label htmlFor="firstName">First name</Label>
                                 <Input
                                     id="firstName"
-                                    placeholder="John"
+                                    placeholder="First name"
                                     value={formData.firstName}
                                     onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
                                 />
                             </div>
-                            <div className="space-y-2">
-                                <Label htmlFor="lastName">Last Name</Label>
+                            <div className="space-y-1.5">
+                                <Label htmlFor="lastName">Last name</Label>
                                 <Input
                                     id="lastName"
-                                    placeholder="Doe"
+                                    placeholder="Last name"
                                     value={formData.lastName}
                                     onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
                                 />
                             </div>
                         </div>
 
-                        <div className="space-y-2">
+                        <div className="space-y-1.5">
                             <Label htmlFor="phone" className="flex items-center gap-1">
-                                <Phone className="w-3 h-3" /> Phone Number
+                                <Phone className="w-3 h-3" /> Phone number
                             </Label>
                             <Input
                                 id="phone"
@@ -226,12 +243,8 @@ export default function ProfilePage() {
                 <Separator />
 
                 <div className="flex justify-end">
-                    <Button
-                        type="submit"
-                        disabled={isSaving}
-                        className="min-w-[120px]"
-                    >
-                        {isSaving ? 'Saving...' : 'Save Changes'}
+                    <Button type="submit" disabled={isSaving} className="min-w-[130px]">
+                        {isSaving ? 'Saving...' : 'Save changes'}
                     </Button>
                 </div>
             </form>

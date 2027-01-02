@@ -1,12 +1,28 @@
-export default function NotFoundPage() {
+import Link from 'next/link';
+import { Button } from '@/components/ui/button';
+import { Gavel } from 'lucide-react';
+
+export default function NotFound() {
     return (
-        <div className="min-h-[500px] flex items-center justify-center">
-            <div className="text-center">
-                <h1 className="text-6xl font-bold text-gray-200">404</h1>
-                <p className="text-xl text-gray-600 mt-4">Page not found</p>
-                <a href="/" className="text-blue-600 hover:underline mt-4 inline-block">
-                    Go back home
-                </a>
+        <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-5">
+            <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center mx-auto text-muted-foreground">
+                <Gavel className="w-5 h-5" />
+            </div>
+            <div className="space-y-2">
+                <h1 className="font-display text-3xl sm:text-4xl font-semibold text-foreground">
+                    Page not found
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                    The auction lot or page you requested does not exist or may have been removed.
+                </p>
+            </div>
+            <div className="flex justify-center gap-3">
+                <Link href="/">
+                    <Button variant="outline">Back to home</Button>
+                </Link>
+                <Link href="/auctions">
+                    <Button>Browse auctions</Button>
+                </Link>
             </div>
         </div>
     );

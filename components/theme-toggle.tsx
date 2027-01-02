@@ -1,49 +1,37 @@
 'use client';
 
 import { useTheme } from 'next-themes';
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
-import { Sun, Moon, Monitor } from 'lucide-react';
+import { Sun, Moon } from 'lucide-react';
+
+const emptySubscribe = () => () => {};
 
 export function ThemeToggle() {
-    const { theme, setTheme } = useTheme();
-    const [mounted, setMounted] = useState(false);
+    const { resolvedTheme, setTheme } = useTheme();
+    const mounted = useSyncExternalStore(
+        emptySubscribe,
+        () => true,
+        () => false
+    );
 
-    useEffect(() => {
-        setMounted(true);
-    }, []);
+    if (!mounted) {
+        return <div className="h-9 w-9 rounded-[2px] border-[1.5px] border-border bg-card" aria-hidden="true" />;
+    }
 
-    if (!mounted) return null;
+    const isDark = resolvedTheme === 'dark';
 
     return (
-        <div className="flex items-center gap-1 border rounded-lg p-1">
-            <Button
-                variant={theme === 'light' ? 'secondary' : 'ghost'}
-                size="icon"
-                className="h-7 w-7"
-                onClick={() => setTheme('light')}
-                title="Light"
-            >
-                <Sun className="h-4 w-4" />
-            </Button>
-            <Button
-                variant={theme === 'dark' ? 'secondary' : 'ghost'}
-                size="icon"
-                className="h-7 w-7"
-                onClick={() => setTheme('dark')}
-                title="Dark"
-            >
-                <Moon className="h-4 w-4" />
-            </Button>
-            <Button
-                variant={theme === 'system' ? 'secondary' : 'ghost'}
-                size="icon"
-                className="h-7 w-7"
-                onClick={() => setTheme('system')}
-                title="System"
-            >
-                <Monitor className="h-4 w-4" />
-            </Button>
-        </div>
+        <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className="h-9 w-9 text-foreground"
+            onClick={() => setTheme(isDark ? 'light' : 'dark')}
+            aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+        >
+            {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+        </Button>
     );
 }

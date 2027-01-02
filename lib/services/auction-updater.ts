@@ -1,17 +1,278 @@
+import mongoose from 'mongoose';
 import Auction from '@/lib/db/Auction';
+import Bid from '@/lib/db/Bid';
+import User from '@/lib/db/User';
+import { requireMongoTransactions, TransactionsUnavailableError } from '@/lib/db/database';
+import { revisionMatchFilter } from '@/lib/services/bidEngine';
+import { notifyAuctionEnded, notifyAuctionWon } from '@/lib/services/notificationService';
 
-export async function updateAuctionStatuses() {
-    const now = new Date();
-    try {
-        await Auction.updateMany(
-            { status: 'scheduled', startTime: { $lte: now }, endTime: { $gt: now } },
-            { status: 'active' }
-        );
-        await Auction.updateMany(
-            { status: 'active', endTime: { $lte: now } },
-            { status: 'ended' }
-        );
-    } catch (error) {
-        console.error('Error updating auction statuses:', error);
+let lastSyncTimestamp = 0;
+let activeSyncPromise: Promise<void> | null = null;
+const SYNC_THROTTLE_MS = 15_000;
+
+export interface SettleAuctionOutcome {
+    settled: boolean;
+    outcome: 'sold' | 'ended' | 'skipped' | 'unavailable';
+    winnerId?: string;
+    finalPrice?: number;
+    error?: string;
+}
+
+/**
+ * Atomically settles a single expired auction inside a MongoDB ACID transaction.
+ * Fails closed without mutating state when replica-set transactions are unsupported or unavailable.
+ */
+export async function settleAuctionById(
+    auctionId: string,
+    options?: {
+        now?: Date;
+        /** Test-only hook invoked after snapshot read and before atomic settle commit */
+        __beforeAtomicSettle?: () => Promise<void> | void;
     }
+): Promise<SettleAuctionOutcome> {
+    try {
+        await requireMongoTransactions();
+    } catch (err) {
+        if (err instanceof TransactionsUnavailableError) {
+            return { settled: false, outcome: 'unavailable', error: err.message };
+        }
+        throw err;
+    }
+
+    let settledPayload: {
+        sold: boolean;
+        title: string;
+        sellerId: string;
+        winnerId?: string;
+        finalPrice?: number;
+    } | null = null;
+
+    const session = await mongoose.startSession();
+    try {
+        await session.withTransaction(
+            async () => {
+                const settleNow = options?.now ?? new Date();
+                const auction = await Auction.findById(auctionId)
+                    .select('_id title seller currentPrice reservePrice totalBids winner endTime status revision')
+                    .session(session);
+
+                if (
+                    !auction ||
+                    (auction.status !== 'active' && auction.status !== 'scheduled') ||
+                    auction.endTime > settleNow
+                ) {
+                    return;
+                }
+
+                const topBid = await Bid.findOne({ auction: auction._id })
+                    .sort({ amount: -1, seq: -1, createdAt: 1 })
+                    .select('_id bidder amount')
+                    .session(session);
+
+                if (options?.__beforeAtomicSettle) {
+                    await options.__beforeAtomicSettle();
+                }
+
+                const commitNow = options?.now ?? new Date();
+                const currentRevision = auction.revision ?? 0;
+                const hasValidBid = Boolean(topBid);
+                const reserveMet =
+                    !auction.reservePrice ||
+                    (hasValidBid && topBid ? topBid.amount >= auction.reservePrice : false);
+
+                const atomicFilter: Record<string, unknown> = {
+                    _id: auction._id,
+                    status: { $in: ['active', 'scheduled'] },
+                    endTime: { $lte: commitNow },
+                    ...revisionMatchFilter(currentRevision),
+                };
+
+                if (hasValidBid && topBid && reserveMet) {
+                    const updated = await Auction.findOneAndUpdate(
+                        atomicFilter,
+                        {
+                            $set: {
+                                status: 'sold',
+                                winner: topBid.bidder,
+                                currentPrice: topBid.amount,
+                                totalBids: Math.max(auction.totalBids || 0, 1),
+                                revision: currentRevision + 1,
+                            },
+                            $unset: { activeProxy: '' },
+                        },
+                        { new: true, session }
+                    );
+
+                    if (!updated) {
+                        return;
+                    }
+
+                    await Bid.updateMany(
+                        { auction: auction._id, isWinning: true, _id: { $ne: topBid._id } },
+                        { $set: { isWinning: false } },
+                        { session }
+                    );
+                    await Bid.updateOne(
+                        { _id: topBid._id },
+                        { $set: { isWinning: true } },
+                        { session }
+                    );
+                    await User.updateOne(
+                        { _id: topBid.bidder },
+                        { $inc: { totalAuctionsWon: 1 } },
+                        { session }
+                    );
+
+                    settledPayload = {
+                        sold: true,
+                        title: auction.title,
+                        sellerId: auction.seller.toString(),
+                        winnerId: topBid.bidder.toString(),
+                        finalPrice: topBid.amount,
+                    };
+                } else {
+                    const updated = await Auction.findOneAndUpdate(
+                        atomicFilter,
+                        {
+                            $set: {
+                                status: 'ended',
+                                revision: currentRevision + 1,
+                            },
+                            $unset: {
+                                winner: '',
+                                activeProxy: '',
+                            },
+                        },
+                        { new: true, session }
+                    );
+
+                    if (!updated) {
+                        return;
+                    }
+
+                    await Bid.updateMany(
+                        { auction: auction._id, isWinning: true },
+                        { $set: { isWinning: false } },
+                        { session }
+                    );
+
+                    settledPayload = {
+                        sold: false,
+                        title: auction.title,
+                        sellerId: auction.seller.toString(),
+                    };
+                }
+            },
+            {
+                readConcern: { level: 'snapshot' },
+                writeConcern: { w: 'majority' },
+            }
+        );
+    } catch (err) {
+        const e = err as { code?: number; codeName?: string; errorLabels?: string[] };
+        if (
+            e?.code === 112 ||
+            e?.codeName === 'WriteConflict' ||
+            (Array.isArray(e?.errorLabels) && e.errorLabels.includes('TransientTransactionError'))
+        ) {
+            return { settled: false, outcome: 'skipped' };
+        }
+        throw err;
+    } finally {
+        await session.endSession();
+    }
+
+    if (!settledPayload) {
+        return { settled: false, outcome: 'skipped' };
+    }
+
+    const done: {
+        sold: boolean;
+        title: string;
+        sellerId: string;
+        winnerId?: string;
+        finalPrice?: number;
+    } = settledPayload;
+
+    if (done.sold && done.winnerId && done.finalPrice !== undefined) {
+        notifyAuctionWon(done.winnerId, auctionId, done.title, done.finalPrice).catch(() => {});
+        notifyAuctionEnded(done.sellerId, auctionId, done.title, true, done.finalPrice).catch(() => {});
+        return {
+            settled: true,
+            outcome: 'sold',
+            winnerId: done.winnerId,
+            finalPrice: done.finalPrice,
+        };
+    }
+
+    notifyAuctionEnded(done.sellerId, auctionId, done.title, false).catch(() => {});
+    return { settled: true, outcome: 'ended' };
+}
+
+/**
+ * Transitions scheduled auctions to active and settles ended active auctions.
+ * Fails closed on standalone / unavailable transaction topology without partial writes.
+ */
+export async function updateAuctionStatuses(options?: { force?: boolean; sellerId?: string }) {
+    const now = Date.now();
+    if (!options?.force && !options?.sellerId && now - lastSyncTimestamp < SYNC_THROTTLE_MS) {
+        return;
+    }
+
+    if (!options?.sellerId && activeSyncPromise) {
+        return activeSyncPromise;
+    }
+
+    const run = async () => {
+        const currentDate = new Date();
+        try {
+            const sellerFilter = options?.sellerId ? { seller: options.sellerId } : {};
+
+            // 1. Activate scheduled auctions whose start time has arrived
+            await Auction.updateMany(
+                {
+                    ...sellerFilter,
+                    status: 'scheduled',
+                    startTime: { $lte: currentDate },
+                    endTime: { $gt: currentDate },
+                },
+                { $set: { status: 'active' } }
+            );
+
+            // 2. Find expired active (or skipped scheduled) auctions to settle inside ACID transactions
+            const expiredAuctions = await Auction.find({
+                ...sellerFilter,
+                status: { $in: ['active', 'scheduled'] },
+                endTime: { $lte: currentDate },
+            })
+                .select('_id')
+                .limit(100)
+                .lean();
+
+            for (const auction of expiredAuctions) {
+                const outcome = await settleAuctionById(auction._id.toString());
+                if (outcome.outcome === 'unavailable') {
+                    console.error('Auction settlement skipped (fail-closed):', outcome.error);
+                    break;
+                }
+            }
+
+            if (!options?.sellerId) {
+                lastSyncTimestamp = Date.now();
+            }
+        } catch (error) {
+            console.error('Error updating auction statuses:', error);
+        } finally {
+            if (!options?.sellerId) {
+                activeSyncPromise = null;
+            }
+        }
+    };
+
+    if (!options?.sellerId) {
+        activeSyncPromise = run();
+        return activeSyncPromise;
+    }
+
+    return run();
 }

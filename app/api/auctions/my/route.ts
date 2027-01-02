@@ -1,44 +1,41 @@
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db/database';
 import Auction from '@/lib/db/Auction';
-import { getTokenFromRequest } from '@/lib/middleware/auth';
+import { getAuthenticatedUser } from '@/lib/middleware/auth';
+import { updateAuctionStatuses } from '@/lib/services/auction-updater';
+import { parseBoundedInt } from '@/lib/utils/security';
+
+const ALLOWED_STATUSES = new Set(['draft', 'scheduled', 'active', 'ended', 'sold', 'cancelled']);
 
 export async function GET(request: NextRequest) {
     try {
-        const payload = getTokenFromRequest(request);
-
-        if (!payload) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        const auth = await getAuthenticatedUser(request);
+        if ('error' in auth) return auth.error;
 
         await connectDB();
 
         const { searchParams } = new URL(request.url);
         const status = searchParams.get('status');
-        const limit = parseInt(searchParams.get('limit') || '50');
+        const limit = parseBoundedInt(searchParams.get('limit'), 50, 1, 100);
 
-        const now = new Date();
-        await Auction.updateMany(
-            { seller: payload.userId, status: 'scheduled', startTime: { $lte: now }, endTime: { $gt: now } },
-            { status: 'active' }
-        );
-        await Auction.updateMany(
-            { seller: payload.userId, status: 'active', endTime: { $lte: now } },
-            { status: 'ended' }
-        );
+        await updateAuctionStatuses({ sellerId: auth.user._id.toString() });
 
-        const query: Record<string, unknown> = { seller: payload.userId };
-
-        if (status && status !== 'all') {
+        const query: Record<string, unknown> = { seller: auth.user._id };
+        if (status && status !== 'all' && ALLOWED_STATUSES.has(status)) {
             query.status = status;
         }
 
-        const auctions = await Auction.find(query)
-            .populate('category', 'name slug')
-            .sort('-createdAt')
-            .limit(limit);
+        const [total, auctions] = await Promise.all([
+            Auction.countDocuments({ seller: auth.user._id }),
+            Auction.find(query)
+                .populate('category', 'name slug')
+                .populate('winner', 'username')
+                .sort('-createdAt')
+                .limit(limit)
+                .lean(),
+        ]);
 
-        return NextResponse.json({ auctions });
+        return NextResponse.json({ auctions, total });
     } catch (error) {
         console.error('Get my auctions error:', error);
         return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

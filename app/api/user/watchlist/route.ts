@@ -1,48 +1,51 @@
 import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import connectDB from '@/lib/db/database';
 import User from '@/lib/db/User';
-import { getTokenFromRequest } from '@/lib/middleware/auth';
-import mongoose from 'mongoose';
+import Auction from '@/lib/db/Auction';
+import { getAuthenticatedUser } from '@/lib/middleware/auth';
+import { isValidObjectId } from '@/lib/utils/security';
 
 export async function POST(request: NextRequest) {
     try {
-        const payload = getTokenFromRequest(request);
-        if (!payload) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        const auth = await getAuthenticatedUser(request);
+        if ('error' in auth) return auth.error;
+
+        const body = await request.json().catch(() => null);
+        const auctionId = body?.auctionId;
+
+        if (!isValidObjectId(auctionId)) {
+            return NextResponse.json({ error: 'Valid Auction ID required' }, { status: 400 });
         }
 
         await connectDB();
-        const body = await request.json();
-        const { auctionId } = body;
 
-        if (!auctionId) {
-            return NextResponse.json({ error: 'Auction ID required' }, { status: 400 });
+        const auctionExists = await Auction.exists({ _id: auctionId });
+        if (!auctionExists) {
+            return NextResponse.json({ error: 'Auction not found' }, { status: 404 });
         }
 
-        const user = await User.findById(payload.userId);
-        if (!user) {
-            return NextResponse.json({ error: 'User not found' }, { status: 404 });
-        }
-
+        const watchlistArray = auth.user.watchlist || [];
+        const alreadyWatching = watchlistArray.some((id) => id.toString() === auctionId);
         const auctionObjectId = new mongoose.Types.ObjectId(auctionId);
-        const watchlistArray: mongoose.Types.ObjectId[] = user.watchlist || [];
 
-        const existingIndex = watchlistArray.findIndex(
-            (id) => id.toString() === auctionId
-        );
+        const [updatedUser] = await Promise.all([
+            User.findByIdAndUpdate(
+                auth.user._id,
+                alreadyWatching
+                    ? { $pull: { watchlist: auctionObjectId } }
+                    : { $addToSet: { watchlist: auctionObjectId } },
+                { new: true }
+            ).select('watchlist'),
+            Auction.findByIdAndUpdate(auctionId, {
+                $inc: { watchCount: alreadyWatching ? -1 : 1 },
+            }),
+        ]);
 
-        let watching: boolean;
-        if (existingIndex > -1) {
-            watchlistArray.splice(existingIndex, 1);
-            watching = false;
-        } else {
-            watchlistArray.push(auctionObjectId);
-            watching = true;
-        }
-
-        await User.findByIdAndUpdate(payload.userId, { watchlist: watchlistArray });
-
-        return NextResponse.json({ watching, watchlistCount: watchlistArray.length });
+        return NextResponse.json({
+            watching: !alreadyWatching,
+            watchlistCount: updatedUser?.watchlist?.length || 0,
+        });
     } catch (error) {
         console.error('Watchlist toggle error:', error);
         return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -51,25 +54,20 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
     try {
-        const payload = getTokenFromRequest(request);
-        if (!payload) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        const auth = await getAuthenticatedUser(request);
+        if ('error' in auth) return auth.error;
 
         await connectDB();
 
-        const user = await User.findById(payload.userId)
+        const user = await User.findById(auth.user._id)
             .populate({
                 path: 'watchlist',
                 select: 'title images currentPrice endTime status totalBids',
                 model: 'Auction',
-            });
+            })
+            .lean();
 
-        if (!user) {
-            return NextResponse.json({ error: 'User not found' }, { status: 404 });
-        }
-
-        const auctions = user.watchlist || [];
+        const auctions = (user?.watchlist || []).filter(Boolean);
         return NextResponse.json({ auctions });
     } catch (error) {
         console.error('Get watchlist error:', error);

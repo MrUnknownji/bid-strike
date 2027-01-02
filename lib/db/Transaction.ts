@@ -13,10 +13,13 @@ export interface ITransaction extends Document {
     buyer: Types.ObjectId;
     seller: Types.ObjectId;
     amount: number;
+    currency: string;
     paymentMethod?: string;
     paymentStatus: 'pending' | 'completed' | 'failed' | 'refunded';
+    idempotencyKey?: string;
     stripePaymentId?: string;
     stripeSessionId?: string;
+    stripeSessionUrl?: string;
     shippingAddress?: IShippingAddress;
     trackingNumber?: string;
     deliveryStatus: 'pending' | 'shipped' | 'delivered';
@@ -37,15 +40,19 @@ const TransactionSchema = new Schema<ITransaction>({
     buyer: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     seller: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     amount: { type: Number, required: true, min: 0 },
+    currency: { type: String, default: 'usd' },
     paymentMethod: String,
     paymentStatus: { type: String, enum: ['pending', 'completed', 'failed', 'refunded'], default: 'pending' },
+    idempotencyKey: String,
     stripePaymentId: String,
     stripeSessionId: String,
+    stripeSessionUrl: String,
     shippingAddress: ShippingAddressSchema,
     trackingNumber: String,
     deliveryStatus: { type: String, enum: ['pending', 'shipped', 'delivered'], default: 'pending' },
 }, { timestamps: true });
 
+TransactionSchema.index({ auction: 1, paymentStatus: 1 });
 TransactionSchema.index({ buyer: 1 });
 TransactionSchema.index({ seller: 1 });
 

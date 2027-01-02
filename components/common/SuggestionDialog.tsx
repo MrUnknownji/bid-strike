@@ -32,7 +32,7 @@ export default function SuggestionDialog() {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    type: 'suggestion',
+                    type: 'category_suggestion',
                     message: suggestion,
                     context: 'category-suggestion'
                 }),
@@ -64,7 +64,7 @@ export default function SuggestionDialog() {
                 <DialogHeader>
                     <DialogTitle>Suggest a Category</DialogTitle>
                     <DialogDescription>
-                        Can't find what you're looking for? Suggest a new category or subcategory we should add.
+                        Can&apos;t find what you&apos;re looking for? Suggest a new category or subcategory we should add.
                     </DialogDescription>
                 </DialogHeader>
 

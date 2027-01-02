@@ -1,48 +1,46 @@
 import { NextRequest, NextResponse } from 'next/server';
+import mongoose from 'mongoose';
 import connectDB from '@/lib/db/database';
 import User from '@/lib/db/User';
-import { getTokenFromRequest } from '@/lib/middleware/auth';
-import mongoose from 'mongoose';
+import Auction from '@/lib/db/Auction';
+import { getAuthenticatedUser } from '@/lib/middleware/auth';
+import { isValidObjectId } from '@/lib/utils/security';
 
 export async function POST(request: NextRequest) {
     try {
-        const payload = getTokenFromRequest(request);
-        if (!payload) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        const auth = await getAuthenticatedUser(request);
+        if ('error' in auth) return auth.error;
+
+        const body = await request.json().catch(() => null);
+        const auctionId = body?.auctionId;
+
+        if (!isValidObjectId(auctionId)) {
+            return NextResponse.json({ error: 'Valid Auction ID required' }, { status: 400 });
         }
 
         await connectDB();
-        const body = await request.json();
-        const { auctionId } = body;
 
-        if (!auctionId) {
-            return NextResponse.json({ error: 'Auction ID required' }, { status: 400 });
+        const auctionExists = await Auction.exists({ _id: auctionId });
+        if (!auctionExists) {
+            return NextResponse.json({ error: 'Auction not found' }, { status: 404 });
         }
 
-        const user = await User.findById(payload.userId);
-        if (!user) {
-            return NextResponse.json({ error: 'User not found' }, { status: 404 });
-        }
-
+        const likedArray = auth.user.likedAuctions || [];
+        const alreadyLiked = likedArray.some((id) => id.toString() === auctionId);
         const auctionObjectId = new mongoose.Types.ObjectId(auctionId);
-        const likedArray: mongoose.Types.ObjectId[] = user.likedAuctions || [];
 
-        const existingIndex = likedArray.findIndex(
-            (id) => id.toString() === auctionId
-        );
+        const updatedUser = await User.findByIdAndUpdate(
+            auth.user._id,
+            alreadyLiked
+                ? { $pull: { likedAuctions: auctionObjectId } }
+                : { $addToSet: { likedAuctions: auctionObjectId } },
+            { new: true }
+        ).select('likedAuctions');
 
-        let liked: boolean;
-        if (existingIndex > -1) {
-            likedArray.splice(existingIndex, 1);
-            liked = false;
-        } else {
-            likedArray.push(auctionObjectId);
-            liked = true;
-        }
-
-        await User.findByIdAndUpdate(payload.userId, { likedAuctions: likedArray });
-
-        return NextResponse.json({ liked, likeCount: likedArray.length });
+        return NextResponse.json({
+            liked: !alreadyLiked,
+            likeCount: updatedUser?.likedAuctions?.length || 0,
+        });
     } catch (error) {
         console.error('Like toggle error:', error);
         return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -51,25 +49,20 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
     try {
-        const payload = getTokenFromRequest(request);
-        if (!payload) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        const auth = await getAuthenticatedUser(request);
+        if ('error' in auth) return auth.error;
 
         await connectDB();
 
-        const user = await User.findById(payload.userId)
+        const user = await User.findById(auth.user._id)
             .populate({
                 path: 'likedAuctions',
                 select: 'title images currentPrice endTime status totalBids',
                 model: 'Auction',
-            });
+            })
+            .lean();
 
-        if (!user) {
-            return NextResponse.json({ error: 'User not found' }, { status: 404 });
-        }
-
-        const auctions = user.likedAuctions || [];
+        const auctions = (user?.likedAuctions || []).filter(Boolean);
         return NextResponse.json({ auctions });
     } catch (error) {
         console.error('Get liked auctions error:', error);

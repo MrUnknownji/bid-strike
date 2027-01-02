@@ -48,7 +48,7 @@ export default function AuctionFilters({ onFiltersChange, activeFilters }: Aucti
     }
 
     function handleClear() {
-        const cleared = { minPrice: '', maxPrice: '', condition: '', sort: '-createdAt' };
+        const cleared = { minPrice: '', maxPrice: '', condition: '', sort: 'endTime' };
         setLocalFilters(cleared);
         onFiltersChange(cleared);
         setOpen(false);
@@ -58,7 +58,7 @@ export default function AuctionFilters({ onFiltersChange, activeFilters }: Aucti
         activeFilters.minPrice,
         activeFilters.maxPrice,
         activeFilters.condition,
-        activeFilters.sort && activeFilters.sort !== '-createdAt',
+        activeFilters.sort && activeFilters.sort !== 'endTime' && activeFilters.sort !== '-createdAt',
     ].filter(Boolean).length;
 
     return (
@@ -80,7 +80,7 @@ export default function AuctionFilters({ onFiltersChange, activeFilters }: Aucti
                         <div className="space-y-2">
                             <Label>Sort By</Label>
                             <Select
-                                value={localFilters.sort || '-createdAt'}
+                                value={localFilters.sort || 'endTime'}
                                 onValueChange={(v) => setLocalFilters({ ...localFilters, sort: v })}
                             >
                                 <SelectTrigger>

@@ -4,6 +4,7 @@ export interface IBid extends Document {
     auction: Types.ObjectId;
     bidder: Types.ObjectId;
     amount: number;
+    seq?: number;
     isAutoBid: boolean;
     maxAutoBidAmount?: number;
     timestamp: Date;
@@ -16,6 +17,7 @@ const BidSchema = new Schema<IBid>({
     auction: { type: Schema.Types.ObjectId, ref: 'Auction', required: true },
     bidder: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     amount: { type: Number, required: true, min: 0 },
+    seq: { type: Number },
     isAutoBid: { type: Boolean, default: false },
     maxAutoBidAmount: Number,
     timestamp: { type: Date, default: Date.now },
@@ -24,6 +26,7 @@ const BidSchema = new Schema<IBid>({
 }, { timestamps: true });
 
 BidSchema.index({ auction: 1, amount: -1 });
+BidSchema.index({ auction: 1, seq: -1 });
 BidSchema.index({ bidder: 1 });
 BidSchema.index({ auction: 1, maxAutoBidAmount: -1 });
 

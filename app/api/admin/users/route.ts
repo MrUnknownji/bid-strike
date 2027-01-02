@@ -1,30 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db/database';
 import User from '@/lib/db/User';
-import { getTokenFromRequest } from '@/lib/middleware/auth';
+import { requireAdmin } from '@/lib/middleware/auth';
+import { isValidObjectId, parseBoundedInt } from '@/lib/utils/security';
 
 export async function GET(request: NextRequest) {
     try {
-        const payload = getTokenFromRequest(request);
-        if (!payload || payload.role !== 'admin') {
-            return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
-        }
+        const auth = await requireAdmin(request);
+        if ('error' in auth) return auth.error;
 
         await connectDB();
 
         const { searchParams } = new URL(request.url);
-        const page = parseInt(searchParams.get('page') || '1');
-        const limit = parseInt(searchParams.get('limit') || '20');
-        const search = searchParams.get('search') || '';
+        const page = parseBoundedInt(searchParams.get('page'), 1, 1, 500);
+        const limit = parseBoundedInt(searchParams.get('limit'), 20, 1, 100);
+        const search = (searchParams.get('search') || '').trim().slice(0, 80);
 
-        let query: any = {};
+        let query: Record<string, unknown> = {};
         const collation = { locale: 'en', strength: 1 };
 
         if (search) {
-            // Optimize search using range query on collation index instead of slow regex
+            // Indexed range query on collation index (preserves PR #11 optimization)
             const lastChar = search.slice(-1);
-            const nextCode = lastChar.charCodeAt(0) + 1;
-            const nextChar = String.fromCharCode(nextCode);
+            const nextChar = String.fromCharCode(lastChar.charCodeAt(0) + 1);
             const searchEnd = search.slice(0, -1) + nextChar;
 
             query = {
@@ -47,8 +45,7 @@ export async function GET(request: NextRequest) {
             findQuery = findQuery.collation(collation);
         }
 
-        const total = await countQuery;
-        const users = await findQuery;
+        const [total, users] = await Promise.all([countQuery, findQuery.lean()]);
 
         return NextResponse.json({
             users,
@@ -67,20 +64,26 @@ export async function GET(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
     try {
-        const payload = getTokenFromRequest(request);
-        if (!payload || payload.role !== 'admin') {
-            return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
-        }
+        const auth = await requireAdmin(request);
+        if ('error' in auth) return auth.error;
 
         await connectDB();
-        const body = await request.json();
-        const { userId, action } = body;
+        const body = await request.json().catch(() => null);
+        const userId = body?.userId;
+        const action = body?.action;
 
-        if (!userId || !action) {
-            return NextResponse.json({ error: 'User ID and action are required' }, { status: 400 });
+        if (!isValidObjectId(userId) || typeof action !== 'string') {
+            return NextResponse.json({ error: 'Valid User ID and action are required' }, { status: 400 });
         }
 
-        let update = {};
+        if (userId === auth.user._id.toString() && (action === 'ban' || action === 'removeAdmin')) {
+            return NextResponse.json(
+                { error: 'You cannot ban or demote your own admin account' },
+                { status: 400 }
+            );
+        }
+
+        let update: Record<string, unknown> = {};
         switch (action) {
             case 'ban':
                 update = { isBanned: true };

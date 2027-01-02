@@ -83,7 +83,7 @@ export default function WatchlistPage() {
                         <Eye className="w-6 h-6 text-primary" />
                         Watchlist
                     </h1>
-                    <p className="text-muted-foreground text-sm">Auctions you're watching</p>
+                    <p className="text-muted-foreground text-sm">Auctions you&apos;re watching</p>
                 </div>
             </div>
 
@@ -111,7 +111,7 @@ export default function WatchlistPage() {
                         {auctions.map((auction) => (
                             <Card
                                 key={auction._id}
-                                className="overflow-hidden cursor-pointer hover:ring-2 hover:ring-primary/20 transition-all group"
+                                className="p-0 gap-0 overflow-hidden cursor-pointer hover:ring-2 hover:ring-primary/20 transition-all group"
                                 onClick={() => router.push(`/auctions/${auction._id}`)}
                             >
                                 <div className="h-40 bg-muted relative overflow-hidden">

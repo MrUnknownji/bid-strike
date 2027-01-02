@@ -76,7 +76,7 @@ export default function ReviewFormDialog({
                 <DialogHeader>
                     <DialogTitle>Leave a Review</DialogTitle>
                     <DialogDescription>
-                        Rate your experience with {sellerName} for "{auctionTitle}"
+                        Rate your experience with {sellerName} for &ldquo;{auctionTitle}&rdquo;
                     </DialogDescription>
                 </DialogHeader>
 

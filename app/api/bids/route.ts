@@ -1,154 +1,88 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import connectDB from '@/lib/db/database';
 import Bid from '@/lib/db/Bid';
-import Auction from '@/lib/db/Auction';
-import { getTokenFromRequest } from '@/lib/middleware/auth';
-import { notifyOutbid } from '@/lib/services/notificationService';
+import { getAuthenticatedUser } from '@/lib/middleware/auth';
+import { placeServerAuthoritativeBid } from '@/lib/services/bidEngine';
+import { checkRateLimit, isValidObjectId } from '@/lib/utils/security';
 
-async function processAutoBids(auctionId: string, currentBidderId: string, newPrice: number, bidIncrement: number) {
-    const autoBids = await Bid.find({
-        auction: auctionId,
-        bidder: { $ne: currentBidderId },
-        maxAutoBidAmount: { $exists: true, $gt: newPrice },
-    }).sort('-maxAutoBidAmount');
-
-    if (autoBids.length === 0) return null;
-
-    const topAutoBid = autoBids[0];
-    const autoBidAmount = Math.min(
-        topAutoBid.maxAutoBidAmount as number,
-        newPrice + bidIncrement
-    );
-
-    if (autoBidAmount <= newPrice) return null;
-
-    await Bid.updateMany(
-        { auction: auctionId, isWinning: true },
-        { isWinning: false }
-    );
-
-    const newBid = await Bid.create({
-        auction: auctionId,
-        bidder: topAutoBid.bidder,
-        amount: autoBidAmount,
-        isAutoBid: true,
-        maxAutoBidAmount: topAutoBid.maxAutoBidAmount,
-        isWinning: true,
-    });
-
-    await Auction.findByIdAndUpdate(auctionId, {
-        currentPrice: autoBidAmount,
-        $inc: { totalBids: 1 },
-    });
-
-    notifyOutbid(
-        currentBidderId,
-        auctionId,
-        'Auction',
-        autoBidAmount
-    ).catch(() => {});
-
-    return newBid;
-}
+const placeBidSchema = z.object({
+    auctionId: z.string().min(1, 'Auction ID is required'),
+    amount: z.coerce.number().finite().positive('Bid amount must be positive').optional(),
+    maxAutoBidAmount: z.coerce.number().finite().positive().optional(),
+    buyNow: z.boolean().optional(),
+});
 
 export async function POST(request: NextRequest) {
     try {
-        const payload = getTokenFromRequest(request);
-        if (!payload) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        const rateLimitRes = checkRateLimit(request, 'bids:post', 30, 60_000);
+        if (rateLimitRes) return rateLimitRes;
+
+        const auth = await getAuthenticatedUser(request);
+        if ('error' in auth) return auth.error;
+
+        const body = await request.json().catch(() => null);
+        const parsed = placeBidSchema.safeParse(body);
+        if (!parsed.success) {
+            return NextResponse.json(
+                { error: parsed.error.issues[0]?.message || 'Invalid bid payload' },
+                { status: 400 }
+            );
         }
 
-        await connectDB();
-        const body = await request.json();
-        const { auctionId, amount, maxAutoBidAmount } = body;
+        const { auctionId, amount, maxAutoBidAmount, buyNow } = parsed.data;
+        if (!isValidObjectId(auctionId)) {
+            return NextResponse.json({ error: 'Invalid auction ID' }, { status: 400 });
+        }
 
-        if (!auctionId || !amount) {
+        if (!buyNow && amount === undefined) {
             return NextResponse.json(
                 { error: 'Auction ID and amount are required' },
                 { status: 400 }
             );
         }
 
-        const auction = await Auction.findById(auctionId);
-        if (!auction) {
-            return NextResponse.json({ error: 'Auction not found' }, { status: 404 });
-        }
+        await connectDB();
 
-        if (auction.status !== 'active') {
-            return NextResponse.json({ error: 'Auction is not active' }, { status: 400 });
-        }
+        const ipAddress =
+            request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+            request.headers.get('x-real-ip') ||
+            'unknown';
 
-        if (new Date() > auction.endTime) {
-            return NextResponse.json({ error: 'Auction has ended' }, { status: 400 });
-        }
-
-        if (auction.seller.toString() === payload.userId) {
-            return NextResponse.json(
-                { error: 'Cannot bid on your own auction' },
-                { status: 400 }
-            );
-        }
-
-        const minBid = auction.currentPrice + auction.bidIncrement;
-        if (amount < minBid) {
-            return NextResponse.json(
-                { error: `Minimum bid is ${minBid}` },
-                { status: 400 }
-            );
-        }
-
-        if (maxAutoBidAmount && maxAutoBidAmount < amount) {
-            return NextResponse.json(
-                { error: 'Max auto-bid must be greater than or equal to bid amount' },
-                { status: 400 }
-            );
-        }
-
-        // Optimization: Find and update the previous winner in one atomic operation
-        // This reduces DB round trips and improves performance
-        const previousWinner = await Bid.findOneAndUpdate(
-            { auction: auctionId, isWinning: true },
-            { isWinning: false },
-            { sort: { amount: -1 } }
-        );
-        const previousBidderId = previousWinner?.bidder?.toString();
-
-        const bid = await Bid.create({
-            auction: auctionId,
-            bidder: payload.userId,
-            amount,
-            isAutoBid: false,
-            maxAutoBidAmount: maxAutoBidAmount || undefined,
-            isWinning: true,
-            ipAddress: request.headers.get('x-forwarded-for') || 'unknown',
-        });
-
-        await Auction.findByIdAndUpdate(auctionId, {
-            currentPrice: amount,
-            $inc: { totalBids: 1 },
-        });
-
-        if (previousBidderId && previousBidderId !== payload.userId) {
-            notifyOutbid(previousBidderId, auctionId, auction.title, amount).catch(() => {});
-        }
-
-        const autoBidResult = await processAutoBids(
+        const result = await placeServerAuthoritativeBid({
             auctionId,
-            payload.userId,
-            amount,
-            auction.bidIncrement
-        );
+            bidderId: auth.user._id.toString(),
+            bidderUsername: auth.user.username,
+            amount: amount ?? 0,
+            maxAutoBidAmount,
+            buyNow: Boolean(buyNow),
+            ipAddress,
+        });
 
-        if (autoBidResult) {
-            return NextResponse.json({
-                message: 'Bid placed, but you were outbid by auto-bid!',
-                bid,
-                outbid: true,
-                currentPrice: autoBidResult.amount,
-            }, { status: 201 });
+        if (!result.ok) {
+            return NextResponse.json(
+                {
+                    error: result.error,
+                    ...(result.currentPrice !== undefined && { currentPrice: result.currentPrice }),
+                    ...(result.minimumBid !== undefined && { minimumBid: result.minimumBid }),
+                },
+                { status: result.status }
+            );
         }
 
-        return NextResponse.json({ message: 'Bid placed successfully', bid }, { status: 201 });
+        return NextResponse.json(
+            {
+                message: result.message,
+                bid: result.bid,
+                outbid: result.outbid,
+                currentPrice: result.currentPrice,
+                totalBids: result.totalBids,
+                status: result.auctionStatus,
+                endTime: result.endTime,
+                extended: result.extended,
+            },
+            { status: result.status }
+        );
     } catch (error) {
         console.error('Place bid error:', error);
         return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -157,17 +91,17 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
     try {
-        const payload = getTokenFromRequest(request);
-        if (!payload) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        const auth = await getAuthenticatedUser(request);
+        if ('error' in auth) return auth.error;
 
         await connectDB();
 
-        const bids = await Bid.find({ bidder: payload.userId })
-            .populate('auction', 'title images currentPrice endTime status')
+        const bids = await Bid.find({ bidder: auth.user._id })
+            .select('auction amount isAutoBid maxAutoBidAmount timestamp isWinning createdAt')
+            .populate('auction', 'title images currentPrice endTime status winner')
             .sort('-createdAt')
-            .limit(50);
+            .limit(50)
+            .lean();
 
         return NextResponse.json({ bids });
     } catch (error) {
