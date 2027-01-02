@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { Menu, X, Plus, LayoutDashboard, ShieldCheck, LogOut, User } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -16,8 +15,8 @@ export default function Header() {
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
     const navLinks = [
-        { href: '/auctions', label: 'Auctions' },
-        { href: '/auctions/create', label: 'Sell an item' },
+        { href: '/', label: 'Live Floor' },
+        { href: '/auctions', label: 'All Lots' },
         { href: '/faq', label: 'How it works' },
         ...(user ? [{ href: '/dashboard', label: 'Dashboard' }] : []),
         ...(user?.role === 'admin' ? [{ href: '/admin', label: 'Admin' }] : []),
@@ -25,44 +24,45 @@ export default function Header() {
 
     const isActiveLink = (href: string) => {
         if (href === '/') return pathname === '/';
-        if (href === '/auctions') return pathname === '/auctions' || (pathname.startsWith('/auctions/') && pathname !== '/auctions/create');
+        if (href === '/auctions') {
+            return pathname === '/auctions' || (pathname.startsWith('/auctions/') && pathname !== '/auctions/create');
+        }
         return pathname === href || pathname.startsWith(`${href}/`);
     };
 
     return (
-        <header className="sticky top-0 z-40 bg-card/95 backdrop-blur-md border-b border-border">
+        <header className="sticky top-0 z-40 bg-card border-b-[1.5px] border-border">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                <div className="flex items-center justify-between h-16 gap-3">
-                    {/* Brand + Desktop Nav */}
-                    <div className="flex items-center gap-8 min-w-0">
+                <div className="flex items-center justify-between h-[60px] gap-3">
+                    {/* Brand Emblem + Desktop Nav */}
+                    <div className="flex items-center gap-7 min-w-0">
                         <Link
                             href="/"
-                            className="flex items-center gap-2.5 text-lg font-bold text-foreground tracking-tight shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
+                            className="inline-flex items-center gap-2.5 text-foreground shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[2px]"
                             onClick={() => setMobileMenuOpen(false)}
                         >
-                            <Image
-                                src="/icon.svg"
-                                alt=""
-                                width={30}
-                                height={30}
-                                className="rounded-md shrink-0"
-                            />
-                            <span className="font-display text-xl font-semibold tracking-tight">
+                            <span
+                                aria-hidden="true"
+                                className="w-7 h-7 bg-[var(--navy)] text-[var(--navy-foreground)] border-b-[3px] border-primary flex items-center justify-center font-display text-sm font-bold shrink-0"
+                            >
+                                B
+                            </span>
+                            <span className="font-display text-xl font-bold tracking-tight">
                                 BidStrike
                             </span>
                         </Link>
 
-                        <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-1">
+                        <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-1 h-[60px]">
                             {navLinks.map((link) => {
                                 const active = isActiveLink(link.href);
                                 return (
                                     <Link
                                         key={link.href}
                                         href={link.href}
-                                        className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                                        className={`h-full inline-flex items-center px-3 text-[13.5px] font-semibold border-b-2 transition-colors ${
                                             active
-                                                ? 'text-primary bg-primary/10'
-                                                : 'text-muted-foreground hover:text-foreground hover:bg-muted'
+                                                ? 'text-foreground border-primary'
+                                                : 'text-muted-foreground border-transparent hover:text-foreground'
                                         }`}
                                     >
                                         {link.label}
@@ -72,23 +72,28 @@ export default function Header() {
                         </nav>
                     </div>
 
-                    {/* Right actions */}
-                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                    {/* Right Actions */}
+                    <div className="flex items-center gap-2 shrink-0">
                         <NotificationBell />
                         <ThemeToggle />
 
                         {!isLoading && (
-                            <div className="hidden md:flex items-center gap-2 ml-1">
+                            <div className="hidden md:flex items-center gap-2">
+                                <Link href="/auctions/create">
+                                    <Button variant="outline" size="sm" className="h-9 px-3.5 text-[13px]">
+                                        Sell item
+                                    </Button>
+                                </Link>
                                 {user ? (
                                     <>
                                         <Link
                                             href="/profile"
-                                            className="flex items-center gap-2 px-3 py-1.5 rounded-md border border-border bg-background hover:bg-muted transition-colors"
+                                            className="flex items-center gap-2 h-9 px-3 rounded-[2px] border-[1.5px] border-border bg-background hover:border-[var(--border-strong)] transition-colors"
                                         >
-                                            <span className="w-6 h-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xs font-semibold">
+                                            <span className="w-5 h-5 rounded-[2px] bg-[var(--navy)] text-[var(--navy-foreground)] flex items-center justify-center text-[11px] font-bold">
                                                 {user.username[0]?.toUpperCase()}
                                             </span>
-                                            <span className="text-sm font-medium max-w-[120px] truncate">
+                                            <span className="text-[13px] font-semibold max-w-[110px] truncate">
                                                 {user.username}
                                             </span>
                                         </Link>
@@ -96,7 +101,7 @@ export default function Header() {
                                             variant="ghost"
                                             size="sm"
                                             onClick={logout}
-                                            className="text-muted-foreground hover:text-foreground"
+                                            className="h-9 text-muted-foreground hover:text-foreground"
                                         >
                                             Sign out
                                         </Button>
@@ -104,12 +109,14 @@ export default function Header() {
                                 ) : (
                                     <>
                                         <Link href="/login">
-                                            <Button variant="ghost" size="sm">
+                                            <Button variant="ghost" size="sm" className="h-9 px-3 text-[13px]">
                                                 Sign in
                                             </Button>
                                         </Link>
                                         <Link href="/register">
-                                            <Button size="sm">Create account</Button>
+                                            <Button size="sm" className="h-9 px-4 text-[13px] font-bold">
+                                                Create account
+                                            </Button>
                                         </Link>
                                     </>
                                 )}
@@ -119,7 +126,7 @@ export default function Header() {
                         {/* Mobile Menu Toggle */}
                         <Button
                             type="button"
-                            variant="ghost"
+                            variant="outline"
                             size="icon"
                             className="md:hidden h-9 w-9"
                             onClick={() => setMobileMenuOpen((prev) => !prev)}
@@ -137,35 +144,37 @@ export default function Header() {
             {mobileMenuOpen && (
                 <div
                     id="mobile-navigation"
-                    className="md:hidden border-t border-border bg-card px-4 py-4 space-y-3 animate-fade-in"
+                    className="md:hidden border-t-[1.5px] border-border bg-card px-4 py-4 space-y-3 animate-fade-in"
                 >
                     <nav aria-label="Mobile navigation" className="flex flex-col gap-1">
-                        <Link
-                            href="/"
-                            onClick={() => setMobileMenuOpen(false)}
-                            className={`px-3 py-2.5 rounded-md text-sm font-medium ${
-                                pathname === '/' ? 'bg-primary/10 text-primary' : 'text-foreground hover:bg-muted'
-                            }`}
-                        >
-                            Home
-                        </Link>
                         {navLinks.map((link) => (
                             <Link
                                 key={link.href}
                                 href={link.href}
                                 onClick={() => setMobileMenuOpen(false)}
-                                className={`px-3 py-2.5 rounded-md text-sm font-medium flex items-center gap-2 ${
+                                className={`px-3 py-2.5 rounded-[2px] text-sm font-semibold flex items-center gap-2 border-l-2 ${
                                     isActiveLink(link.href)
-                                        ? 'bg-primary/10 text-primary'
-                                        : 'text-foreground hover:bg-muted'
+                                        ? 'bg-[var(--primary-soft)] text-primary border-primary'
+                                        : 'text-foreground border-transparent hover:bg-muted'
                                 }`}
                             >
-                                {link.href === '/auctions/create' && <Plus className="w-4 h-4" />}
                                 {link.href === '/dashboard' && <LayoutDashboard className="w-4 h-4" />}
                                 {link.href === '/admin' && <ShieldCheck className="w-4 h-4" />}
                                 {link.label}
                             </Link>
                         ))}
+                        <Link
+                            href="/auctions/create"
+                            onClick={() => setMobileMenuOpen(false)}
+                            className={`px-3 py-2.5 rounded-[2px] text-sm font-semibold flex items-center gap-2 border-l-2 ${
+                                pathname === '/auctions/create'
+                                    ? 'bg-[var(--primary-soft)] text-primary border-primary'
+                                    : 'text-foreground border-transparent hover:bg-muted'
+                            }`}
+                        >
+                            <Plus className="w-4 h-4" />
+                            Sell item
+                        </Link>
                     </nav>
 
                     <div className="pt-3 border-t border-border">
@@ -174,7 +183,7 @@ export default function Header() {
                                 <Link
                                     href="/profile"
                                     onClick={() => setMobileMenuOpen(false)}
-                                    className="flex items-center gap-2.5 px-3 py-2 rounded-md bg-muted/60 text-sm font-medium"
+                                    className="flex items-center gap-2.5 px-3 py-2 rounded-[2px] border border-border bg-background text-sm font-semibold"
                                 >
                                     <User className="w-4 h-4 text-primary" />
                                     <span>{user.username}</span>
@@ -183,7 +192,7 @@ export default function Header() {
                                 <Button
                                     variant="outline"
                                     size="sm"
-                                    className="w-full justify-start gap-2"
+                                    className="w-full justify-start gap-2 h-9"
                                     onClick={() => {
                                         setMobileMenuOpen(false);
                                         logout();
@@ -196,12 +205,12 @@ export default function Header() {
                         ) : (
                             <div className="grid grid-cols-2 gap-2">
                                 <Link href="/login" onClick={() => setMobileMenuOpen(false)}>
-                                    <Button variant="outline" size="sm" className="w-full">
+                                    <Button variant="outline" size="sm" className="w-full h-9">
                                         Sign in
                                     </Button>
                                 </Link>
                                 <Link href="/register" onClick={() => setMobileMenuOpen(false)}>
-                                    <Button size="sm" className="w-full">
+                                    <Button size="sm" className="w-full h-9 font-bold">
                                         Create account
                                     </Button>
                                 </Link>

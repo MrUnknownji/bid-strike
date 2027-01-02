@@ -1,18 +1,20 @@
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import AuctionGrid from '@/components/auction/AuctionGrid';
-import AuctionCard from '@/components/auction/AuctionCard';
+import LiveFloorTicker from '@/components/auction/LiveFloorTicker';
 import { getHomepageCatalog } from '@/lib/services/publicCatalog';
-import { formatCurrency, formatTimeRemaining } from '@/lib/utils/formatters';
+import {
+    formatCurrencyCompact,
+    formatLotCode,
+    getAuctionTimeState,
+} from '@/lib/utils/formatters';
 import {
     Gavel,
     ShieldCheck,
     Zap,
     Clock,
     CreditCard,
-    Layers,
-    ChevronRight,
+    ImageOff,
 } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
@@ -21,170 +23,310 @@ export default async function HomePage() {
     const catalog = await getHomepageCatalog();
     const { featuredAuction, liveAuctions, recentClosedAuctions, categories, stats } = catalog;
 
+    const activeLots = liveAuctions
+        .filter((a) => a.status === 'active')
+        .sort((a, b) => new Date(a.endTime).getTime() - new Date(b.endTime).getTime());
     const showcaseLots = liveAuctions.length > 0 ? liveAuctions : recentClosedAuctions;
     const isShowingClosed = liveAuctions.length === 0 && recentClosedAuctions.length > 0;
 
+    // Closing next queue: real active lots sorted soonest-first (fallback to closed archive when none active)
+    const queueLots = (activeLots.length > 0 ? activeLots : recentClosedAuctions).slice(0, 4);
+
+    const featured = featuredAuction;
+    const featuredTime = featured ? getAuctionTimeState(featured.endTime, featured.status) : null;
+    const featuredNextBid = featured
+        ? featured.totalBids === 0
+            ? featured.startingPrice
+            : Number((featured.currentPrice + (featured.bidIncrement || 1)).toFixed(2))
+        : 0;
+
     return (
         <div className="bg-background">
-            {/* Editorial Saleroom Hero */}
-            <section className="border-b border-border bg-card">
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 lg:py-20">
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-                        <div className="lg:col-span-7 space-y-6">
-                            <div className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground border border-border rounded-full px-3 py-1 bg-background">
-                                <span className="w-2 h-2 rounded-full bg-[var(--live)]" />
-                                <span>
-                                    {stats.activeLots > 0
-                                        ? `${stats.activeLots} live ${stats.activeLots === 1 ? 'lot' : 'lots'} open for bidding`
-                                        : 'Timed online saleroom'}
-                                </span>
-                            </div>
+            {/* Live Closing Floor Ticker */}
+            <LiveFloorTicker lots={activeLots} />
 
-                            <h1 className="font-display text-4xl sm:text-5xl lg:text-[3.5rem] font-semibold text-foreground leading-[1.08] tracking-tight max-w-2xl">
-                                Timed online auctions with real-time bidding.
-                            </h1>
-
-                            <p className="text-base sm:text-lg text-muted-foreground leading-relaxed max-w-xl">
-                                Bid on collectibles, electronics, design objects, and specialty gear. Every bid is validated server-side with atomic concurrency locks, private proxy ceilings, and instant outbid alerts.
-                            </p>
-
-                            <div className="flex flex-wrap items-center gap-3 pt-1">
-                                <Link href="/auctions">
-                                    <Button size="lg" className="h-11 px-6 text-sm font-semibold">
-                                        Explore auctions
-                                    </Button>
-                                </Link>
-                                <Link href="/auctions/create">
-                                    <Button size="lg" variant="outline" className="h-11 px-6 text-sm font-medium gap-2">
-                                        <Gavel className="w-4 h-4" />
-                                        List an item
-                                    </Button>
-                                </Link>
-                            </div>
-
-                            {/* Live Catalog Telemetry (only real database counts) */}
-                            {(stats.activeLots > 0 || stats.upcomingLots > 0 || stats.totalBids > 0 || stats.categoryCount > 0) && (
-                                <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-6 border-t border-border max-w-xl">
-                                    <div>
-                                        <dt className="text-xs text-muted-foreground">Live lots</dt>
-                                        <dd className="text-xl font-semibold tabular-price text-foreground mt-0.5">
-                                            {stats.activeLots}
-                                        </dd>
+            {/* Floor Command Stage */}
+            <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-6">
+                <div className="grid grid-cols-1 lg:grid-cols-[1.45fr_1fr] gap-4 items-stretch">
+                    {/* Left: Lead Lot Stage Card */}
+                    {featured ? (
+                        <div className="bg-card border-[1.5px] border-border rounded-[2px] grid grid-cols-1 md:grid-cols-[1.05fr_0.95fr] overflow-hidden">
+                            <Link
+                                href={`/auctions/${featured._id}`}
+                                className="relative bg-[var(--surface-alt)] min-h-[240px] md:min-h-[320px] block group overflow-hidden"
+                            >
+                                {featured.images[0] ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                        src={featured.images[0]}
+                                        alt={featured.title}
+                                        className="w-full h-full object-cover group-hover:scale-[1.01] transition-transform duration-200"
+                                    />
+                                ) : (
+                                    <div className="w-full h-full flex flex-col items-center justify-center text-muted-foreground gap-2 py-12">
+                                        <ImageOff className="w-8 h-8" />
+                                        <span className="text-xs">No image provided</span>
                                     </div>
-                                    <div>
-                                        <dt className="text-xs text-muted-foreground">Upcoming</dt>
-                                        <dd className="text-xl font-semibold tabular-price text-foreground mt-0.5">
-                                            {stats.upcomingLots}
-                                        </dd>
-                                    </div>
-                                    <div>
-                                        <dt className="text-xs text-muted-foreground">Bids recorded</dt>
-                                        <dd className="text-xl font-semibold tabular-price text-foreground mt-0.5">
-                                            {stats.totalBids}
-                                        </dd>
-                                    </div>
-                                    <div>
-                                        <dt className="text-xs text-muted-foreground">Categories</dt>
-                                        <dd className="text-xl font-semibold tabular-price text-foreground mt-0.5">
-                                            {stats.categoryCount}
-                                        </dd>
-                                    </div>
-                                </dl>
-                            )}
-                        </div>
-
-                        {/* Spotlight Lot Card */}
-                        <div className="lg:col-span-5">
-                            {featuredAuction ? (
-                                <div className="space-y-3">
-                                    <div className="flex items-center justify-between text-xs text-muted-foreground px-1">
-                                        <span className="font-medium text-foreground">
-                                            {featuredAuction.status === 'active'
-                                                ? 'Featured live lot'
-                                                : featuredAuction.status === 'scheduled'
-                                                  ? 'Next scheduled lot'
-                                                  : 'Recent lot result'}
-                                        </span>
-                                        <span className="tabular-price">
-                                            {featuredAuction.status === 'active'
-                                                ? `Closes in ${formatTimeRemaining(featuredAuction.endTime)}`
-                                                : `Hammer ${formatCurrency(featuredAuction.currentPrice)}`}
-                                        </span>
-                                    </div>
-                                    <AuctionCard auction={featuredAuction} className="shadow-md" />
+                                )}
+                                <div className="absolute bottom-0 inset-x-0 bg-[#11161e]/88 text-slate-50 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                                    <span className="tabular-price truncate">
+                                        <strong>LOT {formatLotCode(featured._id)}</strong>
+                                        {featured.category?.name ? ` · ${featured.category.name}` : ''}
+                                    </span>
+                                    <span className="tabular-price shrink-0">
+                                        {featured.watchCount} watching
+                                    </span>
                                 </div>
-                            ) : (
-                                <div className="rounded-xl border border-border bg-background p-8 space-y-5">
-                                    <div className="w-11 h-11 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
-                                        <Gavel className="w-5 h-5" />
-                                    </div>
-                                    <div className="space-y-2">
-                                        <h2 className="font-display text-2xl font-semibold text-foreground">
-                                            Saleroom open for new lots
-                                        </h2>
-                                        <p className="text-sm text-muted-foreground leading-relaxed">
-                                            No active auctions are currently open. Create an account to list the first timed lot with custom bid increments, reserve pricing, and anti-sniping protection.
+                            </Link>
+
+                            <div className="p-5 flex flex-col gap-3">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    {featured.hasReserve ? (
+                                        <span
+                                            className={`px-2 py-0.5 rounded-[2px] text-[11.5px] font-bold ${
+                                                featured.reserveMet
+                                                    ? 'bg-[var(--success-soft)] text-[var(--success)]'
+                                                    : 'bg-[var(--surface-alt)] text-muted-foreground'
+                                            }`}
+                                        >
+                                            {featured.reserveMet ? 'Reserve met' : 'Reserve pending'}
+                                        </span>
+                                    ) : null}
+                                    {featured.autoExtend && (
+                                        <span className="px-2 py-0.5 rounded-[2px] text-[11.5px] font-bold bg-[var(--surface-alt)] text-muted-foreground">
+                                            Anti-snipe +2m
+                                        </span>
+                                    )}
+                                    {featuredTime?.isEnded && (
+                                        <span className="px-2 py-0.5 rounded-[2px] text-[11.5px] font-bold bg-[var(--surface-alt)] text-muted-foreground">
+                                            {featured.status === 'sold' ? 'Sold' : 'Ended'}
+                                        </span>
+                                    )}
+                                </div>
+
+                                <h1 className="font-display text-xl sm:text-[22px] font-bold text-foreground leading-tight">
+                                    <Link href={`/auctions/${featured._id}`} className="hover:text-primary transition-colors">
+                                        {featured.title}
+                                    </Link>
+                                </h1>
+
+                                <p className="text-[13.5px] text-muted-foreground line-clamp-2 leading-relaxed">
+                                    {featured.description}
+                                </p>
+
+                                {/* Inverted Regatta Navy Bid Well */}
+                                <div className="bg-[var(--navy)] text-[var(--navy-foreground)] px-4 py-3.5 rounded-[2px] flex items-center justify-between gap-3">
+                                    <div>
+                                        <p className="text-[11px] opacity-75">
+                                            {featuredTime?.isEnded
+                                                ? 'Final price'
+                                                : featured.totalBids > 0
+                                                  ? 'Current bid'
+                                                  : 'Opening bid'}
+                                        </p>
+                                        <p className="text-[26px] sm:text-[28px] font-bold tabular-price leading-none mt-1">
+                                            {formatCurrencyCompact(featured.currentPrice)}
+                                        </p>
+                                        <p className="text-[11.5px] opacity-80 mt-1 tabular-price">
+                                            {featured.totalBids === 1 ? '1 bid' : `${featured.totalBids} bids`} · Step +
+                                            {formatCurrencyCompact(featured.bidIncrement)}
                                         </p>
                                     </div>
-                                    <div className="flex flex-wrap gap-2.5">
-                                        <Link href="/auctions/create">
-                                            <Button size="sm">Create a listing</Button>
-                                        </Link>
-                                        <Link href="/auctions?status=all">
-                                            <Button size="sm" variant="outline">
-                                                View archive
-                                            </Button>
-                                        </Link>
+                                    <div className="text-right">
+                                        <p className="text-[11px] opacity-75">
+                                            {featuredTime?.isEnded ? 'Status' : 'Closing in'}
+                                        </p>
+                                        <p
+                                            suppressHydrationWarning
+                                            className={`text-lg font-bold tabular-price leading-tight mt-0.5 ${
+                                                featuredTime?.isEndingSoon ? 'text-amber-300' : ''
+                                            }`}
+                                        >
+                                            {featuredTime?.isEnded
+                                                ? featured.status === 'sold'
+                                                    ? 'SOLD'
+                                                    : 'CLOSED'
+                                                : featuredTime?.clockText}
+                                        </p>
+                                        {featured.buyNowPrice && !featuredTime?.isEnded ? (
+                                            <p className="text-[11.5px] opacity-80 mt-1 tabular-price">
+                                                Buy now {formatCurrencyCompact(featured.buyNowPrice)}
+                                            </p>
+                                        ) : (
+                                            <p className="text-[11.5px] opacity-75 mt-1">
+                                                by {featured.seller.username}
+                                            </p>
+                                        )}
                                     </div>
                                 </div>
-                            )}
+
+                                <div className="flex gap-2 mt-auto pt-1">
+                                    <Link href={`/auctions/${featured._id}`} className="flex-1">
+                                        <Button className="w-full h-10 font-bold tabular-price">
+                                            {featuredTime?.isEnded
+                                                ? 'Inspect result'
+                                                : `Bid ${formatCurrencyCompact(featuredNextBid)}`}
+                                        </Button>
+                                    </Link>
+                                    <Link href="/auctions">
+                                        <Button variant="outline" className="h-10 px-4">
+                                            All lots
+                                        </Button>
+                                    </Link>
+                                </div>
+                            </div>
                         </div>
-                    </div>
+                    ) : (
+                        <div className="bg-card border-[1.5px] border-border rounded-[2px] overflow-hidden flex flex-col">
+                            <div className="bg-[var(--navy)] text-[var(--navy-foreground)] px-5 py-3 flex items-center justify-between border-b-2 border-primary">
+                                <span className="font-display font-bold text-sm">Gavel Floor Standby</span>
+                                <span className="tabular-price text-xs opacity-80">0 ACTIVE LOTS</span>
+                            </div>
+                            <div className="p-6 flex-1 flex flex-col justify-between gap-5">
+                                <div className="space-y-2.5">
+                                    <h1 className="font-display text-2xl sm:text-3xl font-bold text-foreground">
+                                        Real-time timed auctions with server-locked bids.
+                                    </h1>
+                                    <p className="text-sm text-muted-foreground max-w-xl leading-relaxed">
+                                        No active lots are currently open on the floor. List an item with custom increments, reserve pricing, proxy ceilings, and anti-sniping extensions—or inspect closed auction history.
+                                    </p>
+                                </div>
+                                <div className="flex flex-wrap gap-2.5">
+                                    <Link href="/auctions/create">
+                                        <Button className="h-10 px-5 font-bold gap-2">
+                                            <Gavel className="w-4 h-4" />
+                                            List the first lot
+                                        </Button>
+                                    </Link>
+                                    <Link href="/auctions?status=all">
+                                        <Button variant="outline" className="h-10 px-4">
+                                            View auction archive
+                                        </Button>
+                                    </Link>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Right Rail: Closing Next Queue */}
+                    <aside className="bg-card border-[1.5px] border-border rounded-[2px] flex flex-col">
+                        <div className="px-4 py-3 border-b-[1.5px] border-border flex items-center justify-between gap-2">
+                            <h2 className="font-display font-bold text-[15px] text-foreground">
+                                {activeLots.length > 0 ? 'Closing next' : 'Recent lot results'}
+                            </h2>
+                            <span className="px-2 py-0.5 rounded-[2px] text-[11px] font-bold tabular-price bg-[var(--primary-soft)] text-primary">
+                                {stats.activeLots > 0
+                                    ? `${stats.activeLots} ACTIVE`
+                                    : `${queueLots.length} CLOSED`}
+                            </span>
+                        </div>
+
+                        {queueLots.length > 0 ? (
+                            <div className="divide-y divide-border flex-1">
+                                {queueLots.map((lot) => {
+                                    const t = getAuctionTimeState(lot.endTime, lot.status);
+                                    return (
+                                        <Link
+                                            key={lot._id}
+                                            href={`/auctions/${lot._id}`}
+                                            className="grid grid-cols-[64px_1fr_auto] gap-3 items-center px-3.5 py-2.5 hover:bg-[var(--surface-alt)] transition-colors"
+                                        >
+                                            <div className="w-16 h-12 bg-[var(--surface-alt)] border border-border overflow-hidden flex items-center justify-center shrink-0">
+                                                {lot.images[0] ? (
+                                                    // eslint-disable-next-line @next/next/no-img-element
+                                                    <img
+                                                        src={lot.images[0]}
+                                                        alt=""
+                                                        className="w-full h-full object-cover"
+                                                    />
+                                                ) : (
+                                                    <ImageOff className="w-4 h-4 text-muted-foreground" />
+                                                )}
+                                            </div>
+                                            <div className="min-w-0">
+                                                <p className="font-semibold text-[13.5px] text-foreground truncate leading-snug">
+                                                    {lot.title}
+                                                </p>
+                                                <p className="text-[11.5px] text-muted-foreground mt-0.5 truncate">
+                                                    {lot.totalBids === 1 ? '1 bid' : `${lot.totalBids} bids`}
+                                                    {lot.hasReserve
+                                                        ? lot.reserveMet
+                                                            ? ' · Reserve met'
+                                                            : ' · Reserve pending'
+                                                        : lot.buyNowPrice
+                                                          ? ` · Buy now ${formatCurrencyCompact(lot.buyNowPrice)}`
+                                                          : ''}
+                                                </p>
+                                            </div>
+                                            <div className="text-right shrink-0">
+                                                <p className="tabular-price font-bold text-sm text-foreground">
+                                                    {formatCurrencyCompact(lot.currentPrice)}
+                                                </p>
+                                                <p
+                                                    suppressHydrationWarning
+                                                    className={`tabular-price text-[11.5px] mt-0.5 ${
+                                                        t.isEndingSoon
+                                                            ? 'text-destructive font-bold'
+                                                            : 'text-muted-foreground'
+                                                    }`}
+                                                >
+                                                    {t.isEnded
+                                                        ? lot.status === 'sold'
+                                                            ? 'Sold'
+                                                            : 'Ended'
+                                                        : t.remainingText}
+                                                </p>
+                                            </div>
+                                        </Link>
+                                    );
+                                })}
+                            </div>
+                        ) : (
+                            <div className="p-6 flex-1 flex flex-col items-center justify-center text-center gap-2 text-muted-foreground">
+                                <Clock className="w-5 h-5" />
+                                <p className="text-sm font-medium text-foreground">No queued lots yet</p>
+                                <p className="text-xs max-w-[240px]">
+                                    Active and scheduled auctions appear here ordered by closing time.
+                                </p>
+                            </div>
+                        )}
+                    </aside>
                 </div>
             </section>
 
-            {/* Category Quick Bar */}
-            {categories.length > 0 && (
-                <section aria-label="Browse by category" className="border-b border-border bg-background">
-                    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex items-center gap-3 overflow-x-auto">
-                        <span className="text-xs font-medium text-muted-foreground shrink-0 flex items-center gap-1.5">
-                            <Layers className="w-3.5 h-3.5" />
-                            Categories
-                        </span>
-                        <div className="flex items-center gap-2">
-                            {categories.map((cat) => (
-                                <Link
-                                    key={cat._id}
-                                    href={`/auctions?category=${cat._id}`}
-                                    className="px-3 py-1.5 rounded-full text-xs font-medium border border-border bg-card text-foreground hover:border-primary/50 hover:text-primary transition-colors whitespace-nowrap"
-                                >
-                                    {cat.name}
-                                </Link>
-                            ))}
-                        </div>
+            {/* Filter Strip + Urgency-Coded Marketplace Grid */}
+            <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-12">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <Link
+                            href="/auctions?status=active"
+                            className="px-3 py-1.5 rounded-[2px] text-xs font-semibold bg-[var(--navy)] text-[var(--navy-foreground)] border-[1.5px] border-[var(--navy)]"
+                        >
+                            {isShowingClosed ? `Recent closed (${showcaseLots.length})` : `Live lots (${stats.activeLots})`}
+                        </Link>
+                        {stats.upcomingLots > 0 && (
+                            <Link
+                                href="/auctions?status=scheduled"
+                                className="px-3 py-1.5 rounded-[2px] text-xs font-semibold bg-card text-muted-foreground border-[1.5px] border-border hover:border-[var(--border-strong)] hover:text-foreground transition-colors"
+                            >
+                                Upcoming ({stats.upcomingLots})
+                            </Link>
+                        )}
+                        {categories.slice(0, 5).map((cat) => (
+                            <Link
+                                key={cat._id}
+                                href={`/auctions?category=${cat._id}`}
+                                className="px-3 py-1.5 rounded-[2px] text-xs font-semibold bg-card text-muted-foreground border-[1.5px] border-border hover:border-[var(--border-strong)] hover:text-foreground transition-colors"
+                            >
+                                {cat.name}
+                            </Link>
+                        ))}
                     </div>
-                </section>
-            )}
 
-            {/* Live & Recent Catalog Grid */}
-            <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16">
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
-                    <div>
-                        <h2 className="font-display text-2xl sm:text-3xl font-semibold text-foreground">
-                            {isShowingClosed ? 'Recently closed lots' : 'Current saleroom catalog'}
-                        </h2>
-                        <p className="text-sm text-muted-foreground mt-1">
-                            {isShowingClosed
-                                ? 'Live lots appear here as soon as sellers schedule them.'
-                                : 'Sorted by closing time so you never miss an ending lot.'}
-                        </p>
-                    </div>
-                    <Link
-                        href={isShowingClosed ? '/auctions?status=all' : '/auctions'}
-                        className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline underline-offset-4 shrink-0"
-                    >
-                        View all lots
-                        <ChevronRight className="w-4 h-4" />
+                    <Link href={isShowingClosed ? '/auctions?status=all' : '/auctions'}>
+                        <Button variant="outline" size="sm" className="h-8 text-xs font-semibold">
+                            Open full marketplace
+                        </Button>
                     </Link>
                 </div>
 
@@ -198,93 +340,48 @@ export default async function HomePage() {
                 />
             </section>
 
-            {/* Auction Mechanics Specification Grid */}
-            <section className="border-t border-border bg-card">
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16">
-                    <div className="max-w-2xl mb-10">
-                        <h2 className="font-display text-2xl sm:text-3xl font-semibold text-foreground">
-                            Built for fair, verifiable bidding
-                        </h2>
-                        <p className="text-sm sm:text-base text-muted-foreground mt-2 leading-relaxed">
-                            Every auction rule is enforced on the server before a bid is accepted or broadcast.
-                        </p>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-                        <div className="rounded-lg border border-border bg-background p-5 space-y-2.5">
-                            <ShieldCheck className="w-5 h-5 text-primary" />
-                            <h3 className="font-semibold text-sm text-foreground">
-                                Atomic bid concurrency
-                            </h3>
-                            <p className="text-sm text-muted-foreground leading-relaxed">
-                                Simultaneous bids compete against a conditional database price lock so two bidders never tie or overwrite a higher bid.
-                            </p>
-                        </div>
-
-                        <div className="rounded-lg border border-border bg-background p-5 space-y-2.5">
-                            <Zap className="w-5 h-5 text-primary" />
-                            <h3 className="font-semibold text-sm text-foreground">
-                                Private proxy ceilings
-                            </h3>
-                            <p className="text-sm text-muted-foreground leading-relaxed">
-                                Set a maximum bid once. The engine counter-bids in minimum increments while keeping your ceiling private from public history.
-                            </p>
-                        </div>
-
-                        <div className="rounded-lg border border-border bg-background p-5 space-y-2.5">
-                            <Clock className="w-5 h-5 text-primary" />
-                            <h3 className="font-semibold text-sm text-foreground">
-                                Anti-sniping extensions
-                            </h3>
-                            <p className="text-sm text-muted-foreground leading-relaxed">
-                                Lots with auto-extend add two minutes whenever a bid lands inside the final 120 seconds, giving every participant a fair response window.
-                            </p>
-                        </div>
-
-                        <div className="rounded-lg border border-border bg-background p-5 space-y-2.5">
-                            <CreditCard className="w-5 h-5 text-primary" />
-                            <h3 className="font-semibold text-sm text-foreground">
-                                Sandbox-safe settlement
-                            </h3>
-                            <p className="text-sm text-muted-foreground leading-relaxed">
-                                Winning bidders settle via Stripe test mode or isolated sandbox verification with duplicate-payment protection and order records.
-                            </p>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            {/* Transparent Evaluation & Getting Started Banner */}
-            <section className="border-t border-border bg-background">
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-                    <div className="rounded-xl border border-border bg-card p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
-                        <div className="space-y-2 max-w-2xl">
-                            <div className="flex items-center gap-2">
-                                <Badge variant="secondary" className="text-xs font-medium">
-                                    Full-stack marketplace
-                                </Badge>
-                                <span className="text-xs text-muted-foreground">
-                                    Next.js · MongoDB · Socket.io · Stripe Test Mode
-                                </span>
+            {/* Compact Auction Mechanics Strip */}
+            <section className="border-t-[1.5px] border-border bg-card">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <div className="rounded-[2px] border-[1.5px] border-border bg-background p-4 space-y-1.5">
+                            <div className="flex items-center gap-2 text-foreground font-display font-bold text-sm">
+                                <ShieldCheck className="w-4 h-4 text-primary shrink-0" />
+                                Atomic bid lock
                             </div>
-                            <h2 className="font-display text-2xl font-semibold text-foreground">
-                                Ready to place a bid or list an item?
-                            </h2>
-                            <p className="text-sm text-muted-foreground leading-relaxed">
-                                Create a free account to test real-time bidding, proxy ceilings, watchlists, seller listing tools, and sandbox checkout without live charges.
+                            <p className="text-xs text-muted-foreground leading-relaxed">
+                                Simultaneous bids compete against a conditional database price guard so ties never corrupt lot prices.
                             </p>
                         </div>
-                        <div className="flex flex-wrap gap-3 shrink-0">
-                            <Link href="/register">
-                                <Button size="lg" className="h-11 px-6">
-                                    Create account
-                                </Button>
-                            </Link>
-                            <Link href="/faq">
-                                <Button size="lg" variant="outline" className="h-11 px-6">
-                                    Read bidding rules
-                                </Button>
-                            </Link>
+
+                        <div className="rounded-[2px] border-[1.5px] border-border bg-background p-4 space-y-1.5">
+                            <div className="flex items-center gap-2 text-foreground font-display font-bold text-sm">
+                                <Zap className="w-4 h-4 text-primary shrink-0" />
+                                Private proxy ceilings
+                            </div>
+                            <p className="text-xs text-muted-foreground leading-relaxed">
+                                Auto-bids in minimum increments up to your maximum while stripping ceiling amounts from public history.
+                            </p>
+                        </div>
+
+                        <div className="rounded-[2px] border-[1.5px] border-border bg-background p-4 space-y-1.5">
+                            <div className="flex items-center gap-2 text-foreground font-display font-bold text-sm">
+                                <Clock className="w-4 h-4 text-primary shrink-0" />
+                                Anti-sniping (+2m)
+                            </div>
+                            <p className="text-xs text-muted-foreground leading-relaxed">
+                                Final-2-minute bids on auto-extend lots add two minutes to the closing clock for fair response time.
+                            </p>
+                        </div>
+
+                        <div className="rounded-[2px] border-[1.5px] border-border bg-background p-4 space-y-1.5">
+                            <div className="flex items-center gap-2 text-foreground font-display font-bold text-sm">
+                                <CreditCard className="w-4 h-4 text-primary shrink-0" />
+                                Sandbox-safe checkout
+                            </div>
+                            <p className="text-xs text-muted-foreground leading-relaxed">
+                                Winner-only order settlement with duplicate-payment protection in Stripe test or isolated sandbox mode.
+                            </p>
                         </div>
                     </div>
                 </div>

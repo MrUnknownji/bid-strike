@@ -1,9 +1,10 @@
 import Link from 'next/link';
-import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { formatCurrency, getAuctionTimeState } from '@/lib/utils/formatters';
+import {
+    formatCurrencyCompact,
+    formatLotCode,
+    getAuctionTimeState,
+} from '@/lib/utils/formatters';
 import ImageCarousel from './ImageCarousel';
-import { Clock, Gavel } from 'lucide-react';
 
 export interface AuctionCardItem {
     _id: string;
@@ -11,11 +12,14 @@ export interface AuctionCardItem {
     images: string[];
     currentPrice: number;
     startingPrice?: number;
+    bidIncrement?: number;
     endTime: string;
     startTime?: string;
     totalBids: number;
     status: string;
     condition?: string;
+    hasReserve?: boolean;
+    reserveMet?: boolean;
     category?: { name: string };
     seller: {
         username: string;
@@ -28,103 +32,118 @@ interface AuctionCardProps {
 }
 
 export default function AuctionCard({ auction, className = '' }: AuctionCardProps) {
-    const { isEnded, isScheduled, isEndingSoon, remainingText } = getAuctionTimeState(
+    const { isEnded, isScheduled, isEndingSoon, remainingText, clockText } = getAuctionTimeState(
         auction.endTime,
         auction.status
     );
 
+    const increment = auction.bidIncrement && auction.bidIncrement > 0 ? auction.bidIncrement : 1;
+    const nextBid =
+        auction.totalBids === 0
+            ? auction.startingPrice ?? auction.currentPrice
+            : Number((auction.currentPrice + increment).toFixed(2));
+
+    const lotCode = formatLotCode(auction._id);
+
+    const topRightLabel = isScheduled
+        ? 'UPCOMING'
+        : auction.status === 'sold'
+          ? 'SOLD'
+          : isEnded
+            ? 'ENDED'
+            : isEndingSoon
+              ? `CLOSING ${clockText}`
+              : remainingText;
+
     return (
         <Link
             href={`/auctions/${auction._id}`}
-            className="block h-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xl"
+            className="block h-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[2px] group"
         >
-            <Card
-                className={`h-full p-0 gap-0 overflow-hidden cursor-pointer group border-border bg-card hover-lift flex flex-col ${className}`}
+            <article
+                className={`h-full bg-card text-card-foreground border-[1.5px] border-border rounded-[2px] overflow-hidden flex flex-col transition-colors duration-150 hover:border-[var(--border-strong)] ${className}`}
             >
-                <div className="relative overflow-hidden bg-muted">
-                    <ImageCarousel images={auction.images} />
-
-                    <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5">
-                        {isScheduled ? (
-                            <Badge className="bg-card/95 text-foreground border border-border/80 backdrop-blur-sm text-xs font-medium shadow-xs">
-                                Upcoming
-                            </Badge>
-                        ) : auction.status === 'sold' ? (
-                            <Badge className="bg-[var(--success)] text-white border-0 text-xs font-medium shadow-xs">
-                                Sold
-                            </Badge>
-                        ) : isEnded ? (
-                            <Badge variant="secondary" className="bg-card/95 text-muted-foreground border border-border/80 text-xs font-medium">
-                                Closed
-                            </Badge>
-                        ) : (
-                            <Badge
-                                className={`text-xs font-medium border-0 shadow-xs ${
-                                    isEndingSoon
-                                        ? 'bg-[var(--live)] text-white'
-                                        : 'bg-card/95 text-foreground border border-border/80 backdrop-blur-sm'
-                                }`}
-                            >
-                                <span
-                                    className={`inline-block w-1.5 h-1.5 rounded-full mr-1.5 ${
-                                        isEndingSoon ? 'bg-white animate-pulse-soft' : 'bg-[var(--live)]'
-                                    }`}
-                                />
-                                {isEndingSoon ? 'Ending soon' : 'Live'}
-                            </Badge>
-                        )}
-                    </div>
-
-                    <div className="absolute top-3 right-3 z-20">
-                        <Badge
-                            variant="secondary"
-                            className="text-xs bg-card/95 text-foreground border border-border/80 backdrop-blur-sm font-mono tabular-nums shadow-xs"
-                        >
-                            <Clock className="w-3 h-3 mr-1 text-muted-foreground" />
-                            {remainingText}
-                        </Badge>
-                    </div>
+                {/* Top Urgency / Lot Code Bar */}
+                <div
+                    className={`px-3 py-1.5 border-b border-border flex items-center justify-between gap-2 text-[11.5px] font-semibold ${
+                        isEndingSoon
+                            ? 'bg-[var(--danger-soft)] text-destructive'
+                            : auction.status === 'sold'
+                              ? 'bg-[var(--success-soft)] text-[var(--success)]'
+                              : 'bg-[var(--surface-alt)] text-muted-foreground'
+                    }`}
+                >
+                    <span className="tabular-price text-foreground/90">LOT {lotCode}</span>
+                    <span className="tabular-price" suppressHydrationWarning>
+                        {topRightLabel}
+                    </span>
                 </div>
 
-                <CardContent className="p-4 flex flex-col flex-1 justify-between gap-4">
-                    <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                            <span className="truncate">
-                                {auction.category?.name || 'Marketplace lot'}
-                            </span>
-                            {auction.condition && (
-                                <span className="capitalize shrink-0">
-                                    {auction.condition.replace(/-/g, ' ')}
+                {/* 4:3 Photography Frame */}
+                <div className="relative overflow-hidden bg-[var(--surface-alt)]">
+                    <ImageCarousel images={auction.images} />
+                </div>
+
+                {/* Body */}
+                <div className="p-3.5 flex flex-col flex-1 justify-between gap-3">
+                    <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                                {auction.hasReserve ? (
+                                    <span
+                                        className={`px-1.5 py-0.5 rounded-[2px] text-[11px] font-bold ${
+                                            auction.reserveMet
+                                                ? 'bg-[var(--success-soft)] text-[var(--success)]'
+                                                : 'bg-[var(--surface-alt)] text-muted-foreground'
+                                        }`}
+                                    >
+                                        {auction.reserveMet ? 'Reserve met' : 'Reserve pending'}
+                                    </span>
+                                ) : (
+                                    <span className="px-1.5 py-0.5 rounded-[2px] text-[11px] font-bold bg-[var(--surface-alt)] text-muted-foreground truncate max-w-[130px]">
+                                        {auction.category?.name || 'Timed lot'}
+                                    </span>
+                                )}
+                                <span className="text-[11.5px] text-muted-foreground">
+                                    {auction.totalBids === 1 ? '1 bid' : `${auction.totalBids} bids`}
                                 </span>
-                            )}
+                            </div>
+                            <span className="text-[11px] text-muted-foreground truncate max-w-[96px]">
+                                {auction.seller?.username || 'Seller'}
+                            </span>
                         </div>
-                        <h3 className="font-semibold text-[15px] text-foreground line-clamp-2 group-hover:text-primary transition-colors leading-snug">
+
+                        <h3 className="font-display font-bold text-[15px] text-foreground line-clamp-2 group-hover:text-primary transition-colors leading-snug">
                             {auction.title}
                         </h3>
                     </div>
 
-                    <div className="pt-3 border-t border-border/70 flex items-end justify-between gap-2">
+                    <div className="pt-2.5 border-t border-border flex items-end justify-between gap-2">
                         <div>
-                            <p className="text-xs text-muted-foreground">
-                                {auction.totalBids > 0 ? 'Current bid' : 'Opening bid'}
+                            <p className="text-[11px] text-muted-foreground">
+                                {isEnded
+                                    ? 'Final price'
+                                    : auction.totalBids > 0
+                                      ? 'Current bid'
+                                      : 'Opening bid'}
                             </p>
-                            <p className="text-lg font-semibold text-foreground tabular-price leading-tight mt-0.5">
-                                {formatCurrency(auction.currentPrice)}
+                            <p className="text-xl font-bold text-foreground tabular-price leading-none mt-1">
+                                {formatCurrencyCompact(auction.currentPrice)}
                             </p>
                         </div>
 
-                        <div className="text-right">
-                            <p className="text-xs text-muted-foreground flex items-center justify-end gap-1">
-                                <Gavel className="w-3 h-3" />
-                                {auction.totalBids === 1 ? '1 bid' : `${auction.totalBids} bids`}
-                            </p>
-                            <p className="text-xs font-medium text-foreground/80 truncate max-w-[110px] mt-0.5">
-                                {auction.seller?.username || 'Seller'}
-                            </p>
-                        </div>
+                        {!isEnded && !isScheduled ? (
+                            <span className="px-2.5 py-1.5 rounded-[2px] text-xs font-bold tabular-price bg-[var(--primary-soft)] text-primary border border-primary/35 group-hover:bg-primary group-hover:text-primary-foreground transition-colors shrink-0">
+                                Bid {formatCurrencyCompact(nextBid)}
+                            </span>
+                        ) : (
+                            <span className="px-2.5 py-1.5 rounded-[2px] text-xs font-semibold bg-[var(--surface-alt)] text-muted-foreground border border-border shrink-0">
+                                {isScheduled ? 'Preview' : 'Result'}
+                            </span>
+                        )}
                     </div>
-                </CardContent>
-            </Card>
+                </div>
+            </article>
         </Link>
     );
 }

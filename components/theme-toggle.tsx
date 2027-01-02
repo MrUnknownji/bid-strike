@@ -16,7 +16,7 @@ export function ThemeToggle() {
     );
 
     if (!mounted) {
-        return <div className="h-9 w-9 rounded-md border border-border/60 bg-muted/40" aria-hidden="true" />;
+        return <div className="h-9 w-9 rounded-[2px] border-[1.5px] border-border bg-card" aria-hidden="true" />;
     }
 
     const isDark = resolvedTheme === 'dark';
@@ -24,9 +24,9 @@ export function ThemeToggle() {
     return (
         <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             size="icon"
-            className="h-9 w-9 text-muted-foreground hover:text-foreground"
+            className="h-9 w-9 text-foreground"
             onClick={() => setTheme(isDark ? 'light' : 'dark')}
             aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
             title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}

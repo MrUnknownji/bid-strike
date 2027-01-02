@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { IBM_Plex_Mono, Newsreader, Plus_Jakarta_Sans } from 'next/font/google';
+import { IBM_Plex_Mono, Plus_Jakarta_Sans, Space_Grotesk } from 'next/font/google';
 import './globals.css';
 import { ThemeProvider } from '@/components/theme-provider';
 import { AuthProvider } from '@/context/AuthContext';
@@ -14,15 +14,15 @@ const plusJakartaSans = Plus_Jakarta_Sans({
     display: 'swap',
 });
 
-const newsreader = Newsreader({
-    weight: ['400', '500', '600', '700'],
+const spaceGrotesk = Space_Grotesk({
+    weight: ['500', '600', '700'],
     subsets: ['latin'],
-    variable: '--font-newsreader',
+    variable: '--font-space-grotesk',
     display: 'swap',
 });
 
 const ibmPlexMono = IBM_Plex_Mono({
-    weight: ['400', '500', '600'],
+    weight: ['400', '500', '600', '700'],
     subsets: ['latin'],
     variable: '--font-ibm-plex-mono',
     display: 'swap',
@@ -112,7 +112,7 @@ export default function RootLayout({
         <html
             lang="en"
             suppressHydrationWarning
-            className={`${plusJakartaSans.variable} ${newsreader.variable} ${ibmPlexMono.variable}`}
+            className={`${plusJakartaSans.variable} ${spaceGrotesk.variable} ${ibmPlexMono.variable}`}
         >
             <body className="antialiased">
                 <script
@@ -125,7 +125,7 @@ export default function RootLayout({
                             <div className="min-h-screen flex flex-col bg-background text-foreground">
                                 <a
                                     href="#main-content"
-                                    className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-md focus:bg-primary focus:text-primary-foreground focus:text-sm focus:font-medium"
+                                    className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-[2px] focus:bg-primary focus:text-primary-foreground focus:text-sm focus:font-semibold"
                                 >
                                     Skip to main content
                                 </a>

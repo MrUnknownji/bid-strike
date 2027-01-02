@@ -111,10 +111,10 @@ export default function AdminDashboardPage() {
     }
 
     const statCards = [
-        { label: 'Total Users', value: stats?.totalUsers || 0, icon: Users, color: 'text-blue-500' },
-        { label: 'Total Auctions', value: stats?.totalAuctions || 0, icon: Gavel, color: 'text-purple-500' },
-        { label: 'Active Auctions', value: stats?.activeAuctions || 0, icon: TrendingUp, color: 'text-green-500' },
-        { label: 'Completed', value: stats?.completedAuctions || 0, icon: CheckCircle, color: 'text-amber-500' },
+        { label: 'Total Users', value: stats?.totalUsers || 0, icon: Users, color: 'text-foreground' },
+        { label: 'Total Auctions', value: stats?.totalAuctions || 0, icon: Gavel, color: 'text-primary' },
+        { label: 'Active Auctions', value: stats?.activeAuctions || 0, icon: TrendingUp, color: 'text-[var(--success)]' },
+        { label: 'Completed', value: stats?.completedAuctions || 0, icon: CheckCircle, color: 'text-muted-foreground' },
     ];
 
     return (

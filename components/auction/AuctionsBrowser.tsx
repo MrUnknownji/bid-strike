@@ -130,26 +130,27 @@ export default function AuctionsBrowser({
     );
 
     return (
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
-            <div className="flex flex-col gap-5 mb-8">
-                <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+            <div className="flex flex-col gap-4 mb-6">
+                {/* Floor Header + Search/Filters */}
+                <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4 pb-4 border-b-[1.5px] border-border">
                     <div>
-                        <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-foreground">
-                            Auction catalog
+                        <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+                            Active auction floor
                         </h1>
-                        <p className="text-sm text-muted-foreground mt-1">
+                        <p className="text-sm text-muted-foreground mt-0.5 tabular-price">
                             {pagination.total === 1
-                                ? '1 lot matching your view'
-                                : `${pagination.total} lots matching your view`}
+                                ? '1 lot matching current view'
+                                : `${pagination.total} lots matching current view`}
                         </p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
+                    <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
                         <div className="relative flex-1 sm:flex-none sm:w-64">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                             <Input
                                 aria-label="Search auctions"
-                                placeholder="Search lots, brands, categories..."
+                                placeholder="Filter by model, lot, brand..."
                                 value={search}
                                 onChange={(e) => {
                                     setSearch(e.target.value);
@@ -167,7 +168,7 @@ export default function AuctionsBrowser({
                         />
                         {user && (
                             <Link href="/auctions/create">
-                                <Button size="sm" className="h-9 gap-1.5">
+                                <Button size="sm" className="h-9 gap-1.5 font-bold">
                                     <Plus className="w-4 h-4" />
                                     List item
                                 </Button>
@@ -176,61 +177,62 @@ export default function AuctionsBrowser({
                     </div>
                 </div>
 
-                {/* Status Filter Tabs */}
-                <div className="flex flex-wrap items-center gap-1.5 border-b border-border pb-3">
-                    {STATUS_TABS.map((tab) => (
-                        <button
-                            key={tab.value || 'open'}
-                            type="button"
-                            onClick={() => {
-                                setStatus(tab.value);
-                                setPage(1);
-                            }}
-                            className={cn(
-                                'px-3 py-1.5 rounded-md text-sm font-medium transition-colors',
-                                status === tab.value
-                                    ? 'bg-primary text-primary-foreground'
-                                    : 'text-muted-foreground hover:text-foreground hover:bg-muted'
-                            )}
-                        >
-                            {tab.label}
-                        </button>
-                    ))}
-                </div>
-
-                {/* Category Pills */}
-                {categories.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                        {categories.map((cat) => (
+                {/* Segmented Status Bar + Category Chips */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        {STATUS_TABS.map((tab) => (
                             <button
-                                key={cat._id}
+                                key={tab.value || 'open'}
                                 type="button"
-                                onClick={() => handleCategoryClick(cat._id)}
+                                onClick={() => {
+                                    setStatus(tab.value);
+                                    setPage(1);
+                                }}
                                 className={cn(
-                                    'px-3 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-colors border',
-                                    selectedCategory === cat._id
-                                        ? 'bg-primary text-primary-foreground border-primary'
-                                        : 'bg-card border-border text-muted-foreground hover:text-foreground hover:border-primary/40'
+                                    'px-3 py-1.5 rounded-[2px] text-xs font-semibold border-[1.5px] transition-colors',
+                                    status === tab.value
+                                        ? 'bg-[var(--navy)] text-[var(--navy-foreground)] border-[var(--navy)]'
+                                        : 'bg-card border-border text-muted-foreground hover:text-foreground hover:border-[var(--border-strong)]'
                                 )}
                             >
-                                {cat.name}
+                                {tab.label}
                             </button>
                         ))}
                     </div>
-                )}
+
+                    {categories.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                            {categories.map((cat) => (
+                                <button
+                                    key={cat._id}
+                                    type="button"
+                                    onClick={() => handleCategoryClick(cat._id)}
+                                    className={cn(
+                                        'px-2.5 py-1.5 rounded-[2px] text-xs font-semibold transition-colors border-[1.5px]',
+                                        selectedCategory === cat._id
+                                            ? 'bg-[var(--primary-soft)] text-primary border-primary'
+                                            : 'bg-card border-border text-muted-foreground hover:text-foreground hover:border-[var(--border-strong)]'
+                                    )}
+                                >
+                                    {cat.name}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                </div>
 
                 {activeCategory && activeCategory.subcategories.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap gap-1.5">
                         {activeCategory.subcategories.map((sub) => (
                             <button
                                 key={sub._id}
                                 type="button"
                                 onClick={() => handleSubcategoryClick(sub._id)}
                                 className={cn(
-                                    'px-2.5 py-1 rounded-full text-xs font-medium transition-colors border',
+                                    'px-2.5 py-1 rounded-[2px] text-xs font-semibold transition-colors border',
                                     selectedSubcategory === sub._id
-                                        ? 'bg-primary/15 text-primary border-primary'
-                                        : 'bg-transparent border-border text-muted-foreground hover:text-foreground'
+                                        ? 'bg-[var(--primary-soft)] text-primary border-primary'
+                                        : 'bg-card border-border text-muted-foreground hover:text-foreground'
                                 )}
                             >
                                 {sub.name}
@@ -241,9 +243,9 @@ export default function AuctionsBrowser({
 
                 {hasFilters && (
                     <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs font-medium text-muted-foreground">Active filters:</span>
+                        <span className="text-xs font-semibold text-muted-foreground">Active filters:</span>
                         {selectedCategory && activeCategory && (
-                            <Badge variant="secondary" className="gap-1 text-xs">
+                            <Badge variant="strike" className="gap-1">
                                 {activeCategory.name}
                                 {selectedSubcategory && (
                                     <>
@@ -254,7 +256,7 @@ export default function AuctionsBrowser({
                             </Badge>
                         )}
                         {search && (
-                            <Badge variant="secondary" className="gap-1 text-xs">
+                            <Badge variant="secondary" className="gap-1">
                                 &ldquo;{search}&rdquo;
                             </Badge>
                         )}
@@ -266,8 +268,8 @@ export default function AuctionsBrowser({
             </div>
 
             {error ? (
-                <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-8 text-center space-y-3">
-                    <p className="font-semibold text-foreground">Unable to load auctions</p>
+                <div className="rounded-[2px] border-[1.5px] border-destructive/40 bg-[var(--danger-soft)] p-8 text-center space-y-3">
+                    <p className="font-display font-bold text-foreground">Unable to load auctions</p>
                     <p className="text-sm text-muted-foreground">{error.message}</p>
                     <Button variant="outline" size="sm" onClick={() => refetch()}>
                         Retry
