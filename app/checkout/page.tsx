@@ -41,6 +41,7 @@ interface PaymentStatusResponse {
     stripeConfigured: boolean;
     stripeMode: 'test' | 'live' | 'sandbox' | 'unavailable';
     sandboxAllowed?: boolean;
+    transactionsSupported?: boolean;
     checkoutAvailable?: boolean;
     transaction?: {
         _id: string;
@@ -208,7 +209,9 @@ function CheckoutContent() {
                 <div role="alert" className="flex items-start gap-2.5 p-4 rounded-[2px] bg-[var(--danger-soft)] border border-destructive/30 text-sm text-destructive">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>
-                        Payment checkout is disabled in this environment because Stripe is not configured and simulated sandbox mode is off.
+                        {paymentStatus?.transactionsSupported === false
+                            ? 'Checkout is unavailable because this database does not support multi-document ACID transactions (MongoDB replica set required).'
+                            : 'Payment checkout is disabled in this environment because Stripe is not configured and simulated sandbox mode is off.'}
                     </span>
                 </div>
             )}

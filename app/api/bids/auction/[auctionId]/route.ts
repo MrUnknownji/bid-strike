@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/lib/db/database';
 import Bid from '@/lib/db/Bid';
-import { reconcilePendingBids } from '@/lib/services/bidEngine';
 import { isValidObjectId } from '@/lib/utils/security';
 
 export async function GET(
@@ -15,7 +14,6 @@ export async function GET(
         }
 
         await connectDB();
-        await reconcilePendingBids(auctionId);
 
         // Strictly exclude private fields (maxAutoBidAmount, ipAddress) from public history
         const bids = await Bid.find({ auction: auctionId })

@@ -168,9 +168,11 @@ export async function GET(request: NextRequest) {
             const safe = { ...record };
             delete safe.reservePrice;
             delete safe.activeProxy;
-            delete safe.pendingBids;
+            delete safe.settlementGeneration;
             delete safe.settlementKey;
+            delete safe.settlementLeaseExpiresAt;
             delete safe.settlementSessionId;
+            delete safe.settlementSessionUrl;
             return {
                 ...safe,
                 hasReserve: Boolean(reservePrice),
@@ -247,6 +249,17 @@ export async function POST(request: NextRequest) {
         if (data.buyNowPrice !== undefined && data.buyNowPrice <= data.startingPrice) {
             return NextResponse.json(
                 { error: 'Buy Now price must be higher than starting price' },
+                { status: 400 }
+            );
+        }
+
+        if (
+            data.buyNowPrice !== undefined &&
+            data.reservePrice !== undefined &&
+            data.buyNowPrice < data.reservePrice
+        ) {
+            return NextResponse.json(
+                { error: 'Buy Now price must be greater than or equal to reserve price' },
                 { status: 400 }
             );
         }

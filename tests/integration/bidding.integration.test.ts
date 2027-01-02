@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { NextRequest } from 'next/server';
 import User from '@/lib/db/User';
 import Auction from '@/lib/db/Auction';
@@ -15,7 +15,7 @@ import { POST as createPayment } from '@/app/api/payments/route';
 import { POST as createReview } from '@/app/api/reviews/route';
 
 describe('Server-Authoritative Bidding, Privacy, Settlement & Reviews (MongoDB)', () => {
-    let mongoServer: MongoMemoryServer;
+    let mongoServer: MongoMemoryReplSet;
     let seller: { _id: mongoose.Types.ObjectId; username: string; email: string };
     let bidderA: { _id: mongoose.Types.ObjectId; username: string; email: string };
     let bidderB: { _id: mongoose.Types.ObjectId; username: string; email: string };
@@ -23,14 +23,24 @@ describe('Server-Authoritative Bidding, Privacy, Settlement & Reviews (MongoDB)'
 
     beforeAll(async () => {
         process.env.DISABLE_RATE_LIMIT = 'true';
-        mongoServer = await MongoMemoryServer.create();
+        mongoServer = await MongoMemoryReplSet.create({
+            replSet: { count: 1, storageEngine: 'wiredTiger' },
+        });
         const uri = mongoServer.getUri();
+        process.env.MONGODB_URI = uri;
         if (mongoose.connection.readyState !== 0) {
             await mongoose.disconnect();
         }
         await mongoose.connect(uri);
         global.mongoose = { conn: mongoose, promise: Promise.resolve(mongoose) };
-    });
+        await Promise.all([
+            User.createCollection(),
+            Auction.createCollection(),
+            Bid.createCollection(),
+            Transaction.createCollection(),
+            Review.createCollection(),
+        ]);
+    }, 60000);
 
     afterAll(async () => {
         if (mongoose.connection.readyState !== 0) {
@@ -327,48 +337,5 @@ describe('Server-Authoritative Bidding, Privacy, Settlement & Reviews (MongoDB)'
             })
         );
         expect(validReview.status).toBe(201);
-    });
-
-    test('standalone single-document journal recovers missing Bid projection on next read', async () => {
-        const auction = await Auction.create({
-            title: 'Standalone Recovery Chronometer',
-            description: 'Verifies durable pendingBids reconciliation on standalone MongoDB.',
-            condition: 'like-new',
-            seller: seller._id,
-            startingPrice: 300,
-            currentPrice: 300,
-            bidIncrement: 25,
-            startTime: new Date(Date.now() - 60_000),
-            endTime: new Date(Date.now() + 3600_000),
-            status: 'active',
-        });
-
-        const res = await placeServerAuthoritativeBid(
-            {
-                auctionId: auction._id.toString(),
-                bidderId: bidderA._id.toString(),
-                bidderUsername: bidderA.username,
-                amount: 325,
-            },
-            { __failStandaloneMaterialize: true }
-        );
-        expect(res.ok).toBe(true);
-
-        // Bid collection has 0 rows right after simulated post-commit crash, while Auction holds pendingBids
-        expect(await Bid.countDocuments({ auction: auction._id })).toBe(0);
-
-        // Next public history read reconciles pendingBids idempotently into Bid collection
-        const historyRes = await getAuctionBidHistory(
-            new NextRequest(`http://localhost:3000/api/bids/auction/${auction._id}`),
-            { params: Promise.resolve({ auctionId: auction._id.toString() }) }
-        );
-        expect(historyRes.status).toBe(200);
-        const historyJson = await historyRes.json();
-        expect(historyJson.bids.length).toBe(1);
-        expect(historyJson.bids[0].amount).toBe(325);
-        expect(historyJson.bids[0].isWinning).toBe(true);
-
-        const healedAuction = await Auction.findById(auction._id).select('+pendingBids').lean();
-        expect(healedAuction?.pendingBids?.length || 0).toBe(0);
     });
 });

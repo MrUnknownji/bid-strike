@@ -2,8 +2,8 @@ import mongoose from 'mongoose';
 import Auction from '@/lib/db/Auction';
 import Bid from '@/lib/db/Bid';
 import User from '@/lib/db/User';
-import { supportsMongoTransactions } from '@/lib/db/database';
-import { reconcilePendingBids, revisionMatchFilter } from '@/lib/services/bidEngine';
+import { requireMongoTransactions, TransactionsUnavailableError } from '@/lib/db/database';
+import { revisionMatchFilter } from '@/lib/services/bidEngine';
 import { notifyAuctionEnded, notifyAuctionWon } from '@/lib/services/notificationService';
 
 let lastSyncTimestamp = 0;
@@ -12,16 +12,15 @@ const SYNC_THROTTLE_MS = 15_000;
 
 export interface SettleAuctionOutcome {
     settled: boolean;
-    outcome: 'sold' | 'ended' | 'skipped';
+    outcome: 'sold' | 'ended' | 'skipped' | 'unavailable';
     winnerId?: string;
     finalPrice?: number;
+    error?: string;
 }
 
 /**
- * Atomically settles a single expired auction.
- * Re-verifies endTime <= now and monotonic revision inside the atomic filter (and ACID transaction
- * on replica sets) so a concurrent anti-snipe extension or competing settler can never prematurely
- * close a lot, pick a stale top bid, double-count wins, or leave a stale winner when reserve is unmet.
+ * Atomically settles a single expired auction inside a MongoDB ACID transaction.
+ * Fails closed without mutating state when replica-set transactions are unsupported or unavailable.
  */
 export async function settleAuctionById(
     auctionId: string,
@@ -31,9 +30,14 @@ export async function settleAuctionById(
         __beforeAtomicSettle?: () => Promise<void> | void;
     }
 ): Promise<SettleAuctionOutcome> {
-    await reconcilePendingBids(auctionId);
-
-    const useTx = await supportsMongoTransactions();
+    try {
+        await requireMongoTransactions();
+    } catch (err) {
+        if (err instanceof TransactionsUnavailableError) {
+            return { settled: false, outcome: 'unavailable', error: err.message };
+        }
+        throw err;
+    }
 
     let settledPayload: {
         sold: boolean;
@@ -43,243 +47,139 @@ export async function settleAuctionById(
         finalPrice?: number;
     } | null = null;
 
-    if (useTx) {
-        const session = await mongoose.startSession();
-        try {
-            await session.withTransaction(
-                async () => {
-                    const settleNow = options?.now ?? new Date();
-                    const auction = await Auction.findById(auctionId)
-                        .select('_id title seller currentPrice reservePrice totalBids winner endTime status revision')
-                        .session(session);
+    const session = await mongoose.startSession();
+    try {
+        await session.withTransaction(
+            async () => {
+                const settleNow = options?.now ?? new Date();
+                const auction = await Auction.findById(auctionId)
+                    .select('_id title seller currentPrice reservePrice totalBids winner endTime status revision')
+                    .session(session);
 
-                    if (
-                        !auction ||
-                        (auction.status !== 'active' && auction.status !== 'scheduled') ||
-                        auction.endTime > settleNow
-                    ) {
+                if (
+                    !auction ||
+                    (auction.status !== 'active' && auction.status !== 'scheduled') ||
+                    auction.endTime > settleNow
+                ) {
+                    return;
+                }
+
+                const topBid = await Bid.findOne({ auction: auction._id })
+                    .sort({ amount: -1, seq: -1, createdAt: 1 })
+                    .select('_id bidder amount')
+                    .session(session);
+
+                if (options?.__beforeAtomicSettle) {
+                    await options.__beforeAtomicSettle();
+                }
+
+                const commitNow = options?.now ?? new Date();
+                const currentRevision = auction.revision ?? 0;
+                const hasValidBid = Boolean(topBid);
+                const reserveMet =
+                    !auction.reservePrice ||
+                    (hasValidBid && topBid ? topBid.amount >= auction.reservePrice : false);
+
+                const atomicFilter: Record<string, unknown> = {
+                    _id: auction._id,
+                    status: { $in: ['active', 'scheduled'] },
+                    endTime: { $lte: commitNow },
+                    ...revisionMatchFilter(currentRevision),
+                };
+
+                if (hasValidBid && topBid && reserveMet) {
+                    const updated = await Auction.findOneAndUpdate(
+                        atomicFilter,
+                        {
+                            $set: {
+                                status: 'sold',
+                                winner: topBid.bidder,
+                                currentPrice: topBid.amount,
+                                totalBids: Math.max(auction.totalBids || 0, 1),
+                                revision: currentRevision + 1,
+                            },
+                            $unset: { activeProxy: '' },
+                        },
+                        { new: true, session }
+                    );
+
+                    if (!updated) {
                         return;
                     }
 
-                    const topBid = await Bid.findOne({ auction: auction._id })
-                        .sort({ amount: -1, seq: -1, createdAt: 1 })
-                        .select('_id bidder amount')
-                        .session(session);
+                    await Bid.updateMany(
+                        { auction: auction._id, isWinning: true, _id: { $ne: topBid._id } },
+                        { $set: { isWinning: false } },
+                        { session }
+                    );
+                    await Bid.updateOne(
+                        { _id: topBid._id },
+                        { $set: { isWinning: true } },
+                        { session }
+                    );
+                    await User.updateOne(
+                        { _id: topBid.bidder },
+                        { $inc: { totalAuctionsWon: 1 } },
+                        { session }
+                    );
 
-                    if (options?.__beforeAtomicSettle) {
-                        await options.__beforeAtomicSettle();
-                    }
-
-                    const commitNow = options?.now ?? new Date();
-                    const currentRevision = auction.revision ?? 0;
-                    const hasValidBid = Boolean(topBid);
-                    const reserveMet =
-                        !auction.reservePrice ||
-                        (hasValidBid && topBid ? topBid.amount >= auction.reservePrice : false);
-
-                    const atomicFilter: Record<string, unknown> = {
-                        _id: auction._id,
-                        status: { $in: ['active', 'scheduled'] },
-                        endTime: { $lte: commitNow },
-                        ...revisionMatchFilter(currentRevision),
+                    settledPayload = {
+                        sold: true,
+                        title: auction.title,
+                        sellerId: auction.seller.toString(),
+                        winnerId: topBid.bidder.toString(),
+                        finalPrice: topBid.amount,
                     };
-
-                    if (hasValidBid && topBid && reserveMet) {
-                        const updated = await Auction.findOneAndUpdate(
-                            atomicFilter,
-                            {
-                                $set: {
-                                    status: 'sold',
-                                    winner: topBid.bidder,
-                                    currentPrice: topBid.amount,
-                                    totalBids: Math.max(auction.totalBids || 0, 1),
-                                    revision: currentRevision + 1,
-                                },
-                                $unset: { activeProxy: '' },
+                } else {
+                    const updated = await Auction.findOneAndUpdate(
+                        atomicFilter,
+                        {
+                            $set: {
+                                status: 'ended',
+                                revision: currentRevision + 1,
                             },
-                            { new: true, session }
-                        );
-
-                        if (!updated) {
-                            return;
-                        }
-
-                        await Bid.updateMany(
-                            { auction: auction._id, isWinning: true, _id: { $ne: topBid._id } },
-                            { $set: { isWinning: false } },
-                            { session }
-                        );
-                        await Bid.updateOne(
-                            { _id: topBid._id },
-                            { $set: { isWinning: true } },
-                            { session }
-                        );
-                        await User.updateOne(
-                            { _id: topBid.bidder },
-                            { $inc: { totalAuctionsWon: 1 } },
-                            { session }
-                        );
-
-                        settledPayload = {
-                            sold: true,
-                            title: auction.title,
-                            sellerId: auction.seller.toString(),
-                            winnerId: topBid.bidder.toString(),
-                            finalPrice: topBid.amount,
-                        };
-                    } else {
-                        const updated = await Auction.findOneAndUpdate(
-                            atomicFilter,
-                            {
-                                $set: {
-                                    status: 'ended',
-                                    revision: currentRevision + 1,
-                                },
-                                $unset: {
-                                    winner: '',
-                                    activeProxy: '',
-                                },
+                            $unset: {
+                                winner: '',
+                                activeProxy: '',
                             },
-                            { new: true, session }
-                        );
+                        },
+                        { new: true, session }
+                    );
 
-                        if (!updated) {
-                            return;
-                        }
-
-                        await Bid.updateMany(
-                            { auction: auction._id, isWinning: true },
-                            { $set: { isWinning: false } },
-                            { session }
-                        );
-
-                        settledPayload = {
-                            sold: false,
-                            title: auction.title,
-                            sellerId: auction.seller.toString(),
-                        };
+                    if (!updated) {
+                        return;
                     }
-                },
-                {
-                    readConcern: { level: 'snapshot' },
-                    writeConcern: { w: 'majority' },
-                }
-            );
-        } catch (err) {
-            const e = err as { code?: number; codeName?: string; errorLabels?: string[] };
-            // Concurrent bid or settler won the write conflict -> skip safely
-            if (
-                e?.code === 112 ||
-                e?.codeName === 'WriteConflict' ||
-                (Array.isArray(e?.errorLabels) && e.errorLabels.includes('TransientTransactionError'))
-            ) {
-                return { settled: false, outcome: 'skipped' };
-            }
-            throw err;
-        } finally {
-            await session.endSession();
-        }
-    } else {
-        const settleNow = options?.now ?? new Date();
-        const auction = await Auction.findById(auctionId).select(
-            '_id title seller currentPrice reservePrice totalBids winner endTime status revision'
-        );
 
+                    await Bid.updateMany(
+                        { auction: auction._id, isWinning: true },
+                        { $set: { isWinning: false } },
+                        { session }
+                    );
+
+                    settledPayload = {
+                        sold: false,
+                        title: auction.title,
+                        sellerId: auction.seller.toString(),
+                    };
+                }
+            },
+            {
+                readConcern: { level: 'snapshot' },
+                writeConcern: { w: 'majority' },
+            }
+        );
+    } catch (err) {
+        const e = err as { code?: number; codeName?: string; errorLabels?: string[] };
         if (
-            !auction ||
-            (auction.status !== 'active' && auction.status !== 'scheduled') ||
-            auction.endTime > settleNow
+            e?.code === 112 ||
+            e?.codeName === 'WriteConflict' ||
+            (Array.isArray(e?.errorLabels) && e.errorLabels.includes('TransientTransactionError'))
         ) {
             return { settled: false, outcome: 'skipped' };
         }
-
-        const topBid = await Bid.findOne({ auction: auction._id })
-            .sort({ amount: -1, seq: -1, createdAt: 1 })
-            .select('_id bidder amount');
-
-        if (options?.__beforeAtomicSettle) {
-            await options.__beforeAtomicSettle();
-        }
-
-        const commitNow = options?.now ?? new Date();
-        const currentRevision = auction.revision ?? 0;
-        const hasValidBid = Boolean(topBid);
-        const reserveMet =
-            !auction.reservePrice ||
-            (hasValidBid && topBid ? topBid.amount >= auction.reservePrice : false);
-
-        const atomicFilter: Record<string, unknown> = {
-            _id: auction._id,
-            status: { $in: ['active', 'scheduled'] },
-            endTime: { $lte: commitNow },
-            ...revisionMatchFilter(currentRevision),
-        };
-
-        if (hasValidBid && topBid && reserveMet) {
-            const updated = await Auction.findOneAndUpdate(
-                atomicFilter,
-                {
-                    $set: {
-                        status: 'sold',
-                        winner: topBid.bidder,
-                        currentPrice: topBid.amount,
-                        totalBids: Math.max(auction.totalBids || 0, 1),
-                        revision: currentRevision + 1,
-                    },
-                    $unset: { activeProxy: '' },
-                },
-                { new: true }
-            );
-
-            if (!updated) {
-                return { settled: false, outcome: 'skipped' };
-            }
-
-            await Bid.updateMany(
-                { auction: auction._id, isWinning: true, _id: { $ne: topBid._id } },
-                { $set: { isWinning: false } }
-            );
-            await Bid.updateOne({ _id: topBid._id }, { $set: { isWinning: true } });
-            await User.updateOne({ _id: topBid.bidder }, { $inc: { totalAuctionsWon: 1 } }).catch(() => {});
-
-            settledPayload = {
-                sold: true,
-                title: auction.title,
-                sellerId: auction.seller.toString(),
-                winnerId: topBid.bidder.toString(),
-                finalPrice: topBid.amount,
-            };
-        } else {
-            const updated = await Auction.findOneAndUpdate(
-                atomicFilter,
-                {
-                    $set: {
-                        status: 'ended',
-                        revision: currentRevision + 1,
-                    },
-                    $unset: {
-                        winner: '',
-                        activeProxy: '',
-                    },
-                },
-                { new: true }
-            );
-
-            if (!updated) {
-                return { settled: false, outcome: 'skipped' };
-            }
-
-            await Bid.updateMany(
-                { auction: auction._id, isWinning: true },
-                { $set: { isWinning: false } }
-            );
-
-            settledPayload = {
-                sold: false,
-                title: auction.title,
-                sellerId: auction.seller.toString(),
-            };
-        }
+        throw err;
+    } finally {
+        await session.endSession();
     }
 
     if (!settledPayload) {
@@ -311,7 +211,7 @@ export async function settleAuctionById(
 
 /**
  * Transitions scheduled auctions to active and settles ended active auctions.
- * Safe to call from both the standalone WebSocket worker and serverless Next.js routes.
+ * Fails closed on standalone / unavailable transaction topology without partial writes.
  */
 export async function updateAuctionStatuses(options?: { force?: boolean; sellerId?: string }) {
     const now = Date.now();
@@ -339,7 +239,7 @@ export async function updateAuctionStatuses(options?: { force?: boolean; sellerI
                 { $set: { status: 'active' } }
             );
 
-            // 2. Find expired active (or skipped scheduled) auctions to settle accurately
+            // 2. Find expired active (or skipped scheduled) auctions to settle inside ACID transactions
             const expiredAuctions = await Auction.find({
                 ...sellerFilter,
                 status: { $in: ['active', 'scheduled'] },
@@ -350,7 +250,11 @@ export async function updateAuctionStatuses(options?: { force?: boolean; sellerI
                 .lean();
 
             for (const auction of expiredAuctions) {
-                await settleAuctionById(auction._id.toString());
+                const outcome = await settleAuctionById(auction._id.toString());
+                if (outcome.outcome === 'unavailable') {
+                    console.error('Auction settlement skipped (fail-closed):', outcome.error);
+                    break;
+                }
             }
 
             if (!options?.sellerId) {

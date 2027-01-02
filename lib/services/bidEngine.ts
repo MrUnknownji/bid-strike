@@ -1,8 +1,8 @@
 import mongoose, { Types } from 'mongoose';
-import Auction, { IActiveProxy, IAuction, IPendingBidEntry } from '@/lib/db/Auction';
+import Auction, { IActiveProxy, IAuction } from '@/lib/db/Auction';
 import Bid from '@/lib/db/Bid';
 import User from '@/lib/db/User';
-import { supportsMongoTransactions } from '@/lib/db/database';
+import { requireMongoTransactions, TransactionsUnavailableError } from '@/lib/db/database';
 import { notifyAuctionEnded, notifyAuctionWon, notifyOutbid } from '@/lib/services/notificationService';
 import { broadcastBidUpdate } from '@/lib/services/socketBroadcast';
 
@@ -23,8 +23,6 @@ export interface PlaceBidInput {
 export interface PlaceBidOptions {
     /** Test-only fault injection hook executed after Bid write and before ACID commit */
     __injectBeforeCommit?: () => Promise<void> | void;
-    /** Test-only fault injection hook for standalone journal materialization failure */
-    __failStandaloneMaterialize?: boolean;
 }
 
 export interface PlaceBidSuccess {
@@ -51,6 +49,17 @@ export interface PlaceBidFailure {
 }
 
 export type PlaceBidResult = PlaceBidSuccess | PlaceBidFailure;
+
+interface BidEntryToInsert {
+    bidId: Types.ObjectId;
+    seq: number;
+    bidder: Types.ObjectId;
+    amount: number;
+    isAutoBid: boolean;
+    maxAutoBidAmount?: number;
+    timestamp: Date;
+    ipAddress?: string;
+}
 
 class RevisionConflictError extends Error {
     constructor() {
@@ -91,7 +100,7 @@ export function getMinimumBid(
 
 function isRetryableMongoConflict(err: unknown): boolean {
     if (!err || typeof err !== 'object') return false;
-    const e = err as { code?: number; codeName?: string; errorLabels?: string[]; message?: string };
+    const e = err as { code?: number; codeName?: string; errorLabels?: string[] };
     if (e.code === 112 || e.codeName === 'WriteConflict') return true;
     if (Array.isArray(e.errorLabels)) {
         if (
@@ -102,70 +111,6 @@ function isRetryableMongoConflict(err: unknown): boolean {
         }
     }
     return false;
-}
-
-/**
- * Idempotently drains any write-ahead pendingBids stored on an Auction document
- * into the Bid collection and ensures only the authoritative winningBidSeq row
- * has isWinning=true. Safe to run concurrently across serverless instances.
- */
-export async function reconcilePendingBids(auctionId: string | Types.ObjectId): Promise<void> {
-    const auction = await Auction.findById(auctionId)
-        .select('winningBidSeq pendingBids status')
-        .lean();
-
-    if (!auction || !Array.isArray(auction.pendingBids) || auction.pendingBids.length === 0) {
-        return;
-    }
-
-    const entries = auction.pendingBids as IPendingBidEntry[];
-    const flushedIds: Types.ObjectId[] = [];
-
-    for (const entry of entries) {
-        await Bid.updateOne(
-            { _id: entry.bidId },
-            {
-                $setOnInsert: {
-                    _id: entry.bidId,
-                    auction: auction._id,
-                    bidder: entry.bidder,
-                    amount: entry.amount,
-                    seq: entry.seq,
-                    isAutoBid: entry.isAutoBid,
-                    maxAutoBidAmount: entry.maxAutoBidAmount,
-                    timestamp: entry.timestamp,
-                    isWinning: false,
-                    ipAddress: entry.ipAddress,
-                },
-            },
-            { upsert: true }
-        );
-        flushedIds.push(entry.bidId);
-    }
-
-    // Re-read authoritative winningBidSeq after upserting to prevent stale winning flags
-    const fresh = await Auction.findById(auctionId).select('winningBidSeq status').lean();
-    if (fresh && fresh.winningBidSeq > 0) {
-        if (fresh.status === 'ended' || fresh.status === 'cancelled') {
-            await Bid.updateMany({ auction: auction._id, isWinning: true }, { $set: { isWinning: false } });
-        } else {
-            await Bid.updateMany(
-                { auction: auction._id, isWinning: true, seq: { $ne: fresh.winningBidSeq } },
-                { $set: { isWinning: false } }
-            );
-            await Bid.updateOne(
-                { auction: auction._id, seq: fresh.winningBidSeq },
-                { $set: { isWinning: true } }
-            );
-        }
-    }
-
-    if (flushedIds.length > 0) {
-        await Auction.updateOne(
-            { _id: auction._id },
-            { $pull: { pendingBids: { bidId: { $in: flushedIds } } } }
-        );
-    }
 }
 
 interface ComputedTransition {
@@ -181,17 +126,18 @@ interface ComputedTransition {
     extended: boolean;
     wasOutbid: boolean;
     nextActiveProxy?: IActiveProxy;
+    clearActiveProxy: boolean;
     previousWinnerId?: string;
     rivalOutbidId?: string;
-    entries: IPendingBidEntry[];
-    placedEntry: IPendingBidEntry;
+    entries: BidEntryToInsert[];
+    placedEntry: BidEntryToInsert;
     auctionTitle: string;
     sellerId: string;
 }
 
 function computeBidTransition(params: {
     auction: IAuction;
-    rivalLegacyBid?: { bidder: Types.ObjectId; maxAutoBidAmount?: number; createdAt?: Date } | null;
+    currentWinningLegacyBid?: { bidder: Types.ObjectId; maxAutoBidAmount?: number; createdAt?: Date } | null;
     bidderObjectId: Types.ObjectId;
     bidderId: string;
     inputAmount: number;
@@ -202,7 +148,7 @@ function computeBidTransition(params: {
 }): ComputedTransition | PlaceBidFailure {
     const {
         auction,
-        rivalLegacyBid,
+        currentWinningLegacyBid,
         bidderObjectId,
         bidderId,
         buyNow,
@@ -240,6 +186,13 @@ function computeBidTransition(params: {
     if (buyNow) {
         if (!auction.buyNowPrice || auction.buyNowPrice <= 0) {
             return { ok: false, status: 400, error: 'Buy Now is not available for this auction' };
+        }
+        if (auction.reservePrice && auction.buyNowPrice < auction.reservePrice) {
+            return {
+                ok: false,
+                status: 400,
+                error: "Buy Now price does not satisfy this auction's reserve price",
+            };
         }
         if (auction.currentPrice >= auction.buyNowPrice) {
             return {
@@ -284,7 +237,7 @@ function computeBidTransition(params: {
     const currentRevision = auction.revision ?? 0;
     const baseSeq = auction.totalBids + 1;
 
-    const placedEntry: IPendingBidEntry = {
+    const placedEntry: BidEntryToInsert = {
         bidId: new Types.ObjectId(),
         seq: baseSeq,
         bidder: bidderObjectId,
@@ -295,7 +248,7 @@ function computeBidTransition(params: {
         ipAddress,
     };
 
-    const entries: IPendingBidEntry[] = [placedEntry];
+    const entries: BidEntryToInsert[] = [placedEntry];
     let finalPrice = amount;
     let finalTotalBids = baseSeq;
     let finalWinnerId = bidderObjectId;
@@ -303,68 +256,77 @@ function computeBidTransition(params: {
     let wasOutbid = false;
     let rivalOutbidId: string | undefined;
 
-    // Resolve highest rival proxy ceiling (authoritative embedded activeProxy OR legacy Bid row)
-    let rivalProxy: { bidder: Types.ObjectId; maxAmount: number; seq: number; createdAt: Date } | null = null;
-    if (
-        !buyNow &&
-        auction.activeProxy &&
-        auction.activeProxy.bidder.toString() !== bidderId &&
-        auction.activeProxy.maxAmount > amount
-    ) {
-        rivalProxy = {
-            bidder: auction.activeProxy.bidder,
-            maxAmount: roundCurrency(auction.activeProxy.maxAmount),
-            seq: auction.activeProxy.seq,
-            createdAt: auction.activeProxy.createdAt,
-        };
-    }
+    const currentWinnerId = auction.winner?.toString();
+    const isSelfRebid = Boolean(currentWinnerId && currentWinnerId === bidderId);
 
-    if (
-        !buyNow &&
-        rivalLegacyBid &&
-        rivalLegacyBid.bidder.toString() !== bidderId &&
-        typeof rivalLegacyBid.maxAutoBidAmount === 'number' &&
-        rivalLegacyBid.maxAutoBidAmount > amount
-    ) {
-        const legacyMax = roundCurrency(rivalLegacyBid.maxAutoBidAmount);
-        if (!rivalProxy || legacyMax > rivalProxy.maxAmount) {
-            rivalProxy = {
-                bidder: rivalLegacyBid.bidder,
-                maxAmount: legacyMax,
-                seq: Math.max(1, auction.winningBidSeq || 1),
-                createdAt: rivalLegacyBid.createdAt || now,
+    // Only the CURRENT winning bidder can hold an active defending proxy ceiling.
+    // Never scan defeated/historical Bid rows, preventing legacy ceiling resurrection.
+    let currentHolderProxy: IActiveProxy | null = null;
+    if (!buyNow && currentWinnerId) {
+        if (auction.activeProxy && auction.activeProxy.bidder.toString() === currentWinnerId) {
+            currentHolderProxy = {
+                bidder: auction.activeProxy.bidder,
+                maxAmount: roundCurrency(auction.activeProxy.maxAmount),
+                seq: auction.activeProxy.seq,
+                createdAt: auction.activeProxy.createdAt,
+            };
+        } else if (
+            !auction.activeProxy &&
+            currentWinningLegacyBid &&
+            currentWinningLegacyBid.bidder.toString() === currentWinnerId &&
+            typeof currentWinningLegacyBid.maxAutoBidAmount === 'number' &&
+            currentWinningLegacyBid.maxAutoBidAmount > 0
+        ) {
+            currentHolderProxy = {
+                bidder: currentWinningLegacyBid.bidder,
+                maxAmount: roundCurrency(currentWinningLegacyBid.maxAutoBidAmount),
+                seq: Math.max(1, auction.winningBidSeq || auction.totalBids || 1),
+                createdAt: currentWinningLegacyBid.createdAt || now,
             };
         }
     }
 
-    // Track updated activeProxy ceiling for future bids
-    let nextActiveProxy: IActiveProxy | undefined = buyNow ? undefined : auction.activeProxy;
-    if (!buyNow && maxAutoBidAmount !== undefined) {
-        if (
-            !nextActiveProxy ||
-            nextActiveProxy.bidder.toString() === bidderId ||
-            maxAutoBidAmount > nextActiveProxy.maxAmount
-        ) {
-            // Will be refined below if rival defends
+    let nextActiveProxy: IActiveProxy | undefined;
+    let clearActiveProxy = false;
+
+    if (buyNow) {
+        nextActiveProxy = undefined;
+        clearActiveProxy = true;
+    } else if (isSelfRebid) {
+        // Current winner raising their own bid: never counter-bid against self.
+        if (maxAutoBidAmount !== undefined) {
             nextActiveProxy = {
                 bidder: bidderObjectId,
                 maxAmount: maxAutoBidAmount,
                 seq: baseSeq,
                 createdAt: now,
             };
+        } else if (currentHolderProxy && currentHolderProxy.maxAmount > amount) {
+            nextActiveProxy = currentHolderProxy;
+        } else {
+            nextActiveProxy = undefined;
+            clearActiveProxy = true;
         }
-    }
+    } else {
+        // Challenging bidder vs current winner's active proxy (if any)
+        const rivalProxy =
+            currentHolderProxy && currentHolderProxy.maxAmount >= amount
+                ? currentHolderProxy
+                : null;
 
-    if (!buyNow && rivalProxy) {
-        const rivalMax = rivalProxy.maxAmount;
-        const incomingMax = maxAutoBidAmount ?? amount;
+        if (rivalProxy) {
+            const rivalMax = rivalProxy.maxAmount;
+            const incomingMax = maxAutoBidAmount ?? amount;
 
-        if (rivalMax >= incomingMax) {
-            // Earlier proxy bidder defends at min(rivalMax, incomingMax + increment)
-            const counterAmount = Math.min(rivalMax, roundCurrency(incomingMax + increment));
-            if (counterAmount > amount) {
+            if (rivalMax >= incomingMax) {
+                // Earlier proxy holder wins ties (rivalMax === amount or rivalMax === incomingMax)
+                const counterAmount =
+                    rivalMax === amount
+                        ? rivalMax
+                        : Math.min(rivalMax, roundCurrency(incomingMax + increment));
                 const counterSeq = baseSeq + 1;
-                const counterEntry: IPendingBidEntry = {
+
+                entries.push({
                     bidId: new Types.ObjectId(),
                     seq: counterSeq,
                     bidder: rivalProxy.bidder,
@@ -372,8 +334,8 @@ function computeBidTransition(params: {
                     isAutoBid: true,
                     maxAutoBidAmount: rivalMax,
                     timestamp: new Date(now.getTime() + 1),
-                };
-                entries.push(counterEntry);
+                });
+
                 finalPrice = counterAmount;
                 finalTotalBids = counterSeq;
                 finalWinnerId = rivalProxy.bidder;
@@ -385,33 +347,45 @@ function computeBidTransition(params: {
                     seq: counterSeq,
                     createdAt: rivalProxy.createdAt,
                 };
-            }
-        } else {
-            // Incoming bidder's proxy ceiling beats rival -> auto-jump past rivalMax
-            const jumpAmount = Math.min(incomingMax, roundCurrency(rivalMax + increment));
-            if (jumpAmount > amount) {
-                const jumpSeq = baseSeq + 1;
-                const jumpEntry: IPendingBidEntry = {
-                    bidId: new Types.ObjectId(),
-                    seq: jumpSeq,
-                    bidder: bidderObjectId,
-                    amount: jumpAmount,
-                    isAutoBid: true,
-                    maxAutoBidAmount: incomingMax,
-                    timestamp: new Date(now.getTime() + 1),
-                };
-                entries.push(jumpEntry);
-                finalPrice = jumpAmount;
-                finalTotalBids = jumpSeq;
-                finalWinnerId = bidderObjectId;
-                finalWinningBidSeq = jumpSeq;
+            } else {
+                // Challenger's ceiling strictly exceeds rival's ceiling -> auto-jump past rivalMax
+                const jumpAmount = Math.min(incomingMax, roundCurrency(rivalMax + increment));
+                if (jumpAmount > amount) {
+                    const jumpSeq = baseSeq + 1;
+                    entries.push({
+                        bidId: new Types.ObjectId(),
+                        seq: jumpSeq,
+                        bidder: bidderObjectId,
+                        amount: jumpAmount,
+                        isAutoBid: true,
+                        maxAutoBidAmount: incomingMax,
+                        timestamp: new Date(now.getTime() + 1),
+                    });
+                    finalPrice = jumpAmount;
+                    finalTotalBids = jumpSeq;
+                    finalWinnerId = bidderObjectId;
+                    finalWinningBidSeq = jumpSeq;
+                }
                 rivalOutbidId = rivalProxy.bidder.toString();
                 nextActiveProxy = {
                     bidder: bidderObjectId,
                     maxAmount: incomingMax,
-                    seq: jumpSeq,
+                    seq: finalWinningBidSeq,
                     createdAt: now,
                 };
+            }
+        } else {
+            // Challenger strictly exceeded any existing rival ceiling (or no rival ceiling existed)
+            if (maxAutoBidAmount !== undefined) {
+                nextActiveProxy = {
+                    bidder: bidderObjectId,
+                    maxAmount: maxAutoBidAmount,
+                    seq: baseSeq,
+                    createdAt: now,
+                };
+            } else {
+                nextActiveProxy = undefined;
+                clearActiveProxy = true;
             }
         }
     }
@@ -429,7 +403,8 @@ function computeBidTransition(params: {
         extended: shouldExtend,
         wasOutbid,
         nextActiveProxy,
-        previousWinnerId: auction.winner?.toString(),
+        clearActiveProxy,
+        previousWinnerId: currentWinnerId,
         rivalOutbidId,
         entries,
         placedEntry,
@@ -442,239 +417,164 @@ export async function placeServerAuthoritativeBid(
     input: PlaceBidInput,
     options?: PlaceBidOptions
 ): Promise<PlaceBidResult> {
+    try {
+        await requireMongoTransactions();
+    } catch (err) {
+        if (err instanceof TransactionsUnavailableError) {
+            return { ok: false, status: err.httpStatus, error: err.message };
+        }
+        throw err;
+    }
+
     const { auctionId, bidderId, bidderUsername, buyNow = false, ipAddress = 'unknown' } = input;
     const bidderObjectId = new Types.ObjectId(bidderId);
-    const useTx = await supportsMongoTransactions();
-
-    let lastConflictFailure: PlaceBidFailure | null = null;
 
     for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt++) {
         const now = new Date();
         let committed: ComputedTransition | null = null;
+        const session = await mongoose.startSession();
 
-        if (useTx) {
-            const session = await mongoose.startSession();
-            try {
-                await session.withTransaction(
-                    async () => {
-                        const auction = await Auction.findById(auctionId)
-                            .select('+activeProxy +pendingBids')
-                            .session(session);
-                        if (!auction) {
-                            throw new BidValidationAbort({
-                                ok: false,
-                                status: 404,
-                                error: 'Auction not found',
-                            });
-                        }
+        try {
+            await session.withTransaction(
+                async () => {
+                    const auction = await Auction.findById(auctionId)
+                        .select('+activeProxy')
+                        .session(session);
+                    if (!auction) {
+                        throw new BidValidationAbort({
+                            ok: false,
+                            status: 404,
+                            error: 'Auction not found',
+                        });
+                    }
 
-                        const rivalLegacyBid = await Bid.findOne({
+                    // Only inspect the current winning Bid if activeProxy is absent (legacy pre-PR lot)
+                    let currentWinningLegacyBid: {
+                        bidder: Types.ObjectId;
+                        maxAutoBidAmount?: number;
+                        createdAt?: Date;
+                    } | null = null;
+                    if (!auction.activeProxy && auction.winner) {
+                        currentWinningLegacyBid = await Bid.findOne({
                             auction: auction._id,
-                            bidder: { $ne: bidderObjectId },
-                            maxAutoBidAmount: { $exists: true, $gt: 0 },
+                            bidder: auction.winner,
+                            isWinning: true,
                         })
-                            .sort({ maxAutoBidAmount: -1, createdAt: 1 })
                             .select('bidder maxAutoBidAmount createdAt')
                             .session(session)
                             .lean();
+                    }
 
-                        const plan = computeBidTransition({
-                            auction,
-                            rivalLegacyBid,
-                            bidderObjectId,
-                            bidderId,
-                            inputAmount: input.amount,
-                            maxAutoBidAmount: input.maxAutoBidAmount,
-                            buyNow,
-                            ipAddress,
-                            now,
-                        });
+                    const plan = computeBidTransition({
+                        auction,
+                        currentWinningLegacyBid,
+                        bidderObjectId,
+                        bidderId,
+                        inputAmount: input.amount,
+                        maxAutoBidAmount: input.maxAutoBidAmount,
+                        buyNow,
+                        ipAddress,
+                        now,
+                    });
 
-                        if ('ok' in plan && !plan.ok) {
-                            throw new BidValidationAbort(plan);
-                        }
+                    if ('ok' in plan && !plan.ok) {
+                        throw new BidValidationAbort(plan);
+                    }
 
-                        const transition = plan as ComputedTransition;
-                        const filter: Record<string, unknown> = {
-                            _id: auction._id,
-                            status: transition.expectedStatus,
-                            endTime: { $gt: now },
-                            seller: { $ne: bidderObjectId },
-                            ...revisionMatchFilter(transition.expectedRevision),
-                        };
+                    const transition = plan as ComputedTransition;
+                    const filter: Record<string, unknown> = {
+                        _id: auction._id,
+                        status: transition.expectedStatus,
+                        endTime: { $gt: now },
+                        seller: { $ne: bidderObjectId },
+                        ...revisionMatchFilter(transition.expectedRevision),
+                    };
 
-                        const setDoc: Record<string, unknown> = {
-                            currentPrice: transition.finalPrice,
-                            totalBids: transition.finalTotalBids,
-                            winner: transition.finalWinnerId,
-                            winningBidSeq: transition.finalWinningBidSeq,
-                            status: transition.finalStatus,
-                            endTime: transition.finalEndTime,
-                            revision: transition.nextRevision,
-                            pendingBids: [],
-                        };
-                        const unsetDoc: Record<string, unknown> = {};
-                        if (transition.nextActiveProxy) {
-                            setDoc.activeProxy = transition.nextActiveProxy;
-                        } else if (buyNow) {
-                            unsetDoc.activeProxy = '';
-                        }
+                    const setDoc: Record<string, unknown> = {
+                        currentPrice: transition.finalPrice,
+                        totalBids: transition.finalTotalBids,
+                        winner: transition.finalWinnerId,
+                        winningBidSeq: transition.finalWinningBidSeq,
+                        status: transition.finalStatus,
+                        endTime: transition.finalEndTime,
+                        revision: transition.nextRevision,
+                    };
+                    const unsetDoc: Record<string, unknown> = {};
+                    if (transition.nextActiveProxy) {
+                        setDoc.activeProxy = transition.nextActiveProxy;
+                    } else if (transition.clearActiveProxy) {
+                        unsetDoc.activeProxy = '';
+                    }
 
-                        const updateOp: Record<string, unknown> = { $set: setDoc };
-                        if (Object.keys(unsetDoc).length > 0) updateOp.$unset = unsetDoc;
+                    const updateOp: Record<string, unknown> = { $set: setDoc };
+                    if (Object.keys(unsetDoc).length > 0) updateOp.$unset = unsetDoc;
 
-                        const locked = await Auction.findOneAndUpdate(filter, updateOp, {
-                            new: true,
-                            session,
-                        });
+                    const locked = await Auction.findOneAndUpdate(filter, updateOp, {
+                        new: true,
+                        session,
+                    });
 
-                        if (!locked) {
-                            throw new RevisionConflictError();
-                        }
+                    if (!locked) {
+                        throw new RevisionConflictError();
+                    }
 
-                        // Atomically demote all prior winning bids and insert new bid(s) in the SAME transaction
-                        await Bid.updateMany(
-                            { auction: auction._id, isWinning: true },
-                            { $set: { isWinning: false } },
+                    await Bid.updateMany(
+                        { auction: auction._id, isWinning: true },
+                        { $set: { isWinning: false } },
+                        { session }
+                    );
+
+                    const bidDocs = transition.entries.map((entry) => ({
+                        _id: entry.bidId,
+                        auction: auction._id,
+                        bidder: entry.bidder,
+                        amount: entry.amount,
+                        seq: entry.seq,
+                        isAutoBid: entry.isAutoBid,
+                        maxAutoBidAmount: entry.maxAutoBidAmount,
+                        timestamp: entry.timestamp,
+                        isWinning: entry.seq === transition.finalWinningBidSeq,
+                        ipAddress: entry.ipAddress,
+                    }));
+
+                    await Bid.insertMany(bidDocs, { session });
+
+                    if (buyNow) {
+                        await User.updateOne(
+                            { _id: bidderObjectId },
+                            { $inc: { totalAuctionsWon: 1 } },
                             { session }
                         );
-
-                        const bidDocs = transition.entries.map((entry) => ({
-                            _id: entry.bidId,
-                            auction: auction._id,
-                            bidder: entry.bidder,
-                            amount: entry.amount,
-                            seq: entry.seq,
-                            isAutoBid: entry.isAutoBid,
-                            maxAutoBidAmount: entry.maxAutoBidAmount,
-                            timestamp: entry.timestamp,
-                            isWinning: entry.seq === transition.finalWinningBidSeq,
-                            ipAddress: entry.ipAddress,
-                        }));
-
-                        await Bid.insertMany(bidDocs, { session });
-
-                        if (buyNow) {
-                            await User.updateOne(
-                                { _id: bidderObjectId },
-                                { $inc: { totalAuctionsWon: 1 } },
-                                { session }
-                            );
-                        }
-
-                        if (options?.__injectBeforeCommit) {
-                            await options.__injectBeforeCommit();
-                        }
-
-                        committed = transition;
-                    },
-                    {
-                        readConcern: { level: 'snapshot' },
-                        writeConcern: { w: 'majority' },
                     }
-                );
-            } catch (err) {
-                if (err instanceof BidValidationAbort) {
-                    return err.result;
+
+                    if (options?.__injectBeforeCommit) {
+                        await options.__injectBeforeCommit();
+                    }
+
+                    committed = transition;
+                },
+                {
+                    readConcern: { level: 'snapshot' },
+                    writeConcern: { w: 'majority' },
                 }
-                if (err instanceof RevisionConflictError || isRetryableMongoConflict(err)) {
-                    // Brief jitter before retrying against fresh committed state
-                    await new Promise((r) => setTimeout(r, 15 + attempt * 10));
-                    continue;
-                }
-                throw err;
-            } finally {
-                await session.endSession();
+            );
+        } catch (err) {
+            if (err instanceof BidValidationAbort) {
+                return err.result;
             }
-        } else {
-            // Standalone MongoDB path: single-document authoritative Auction CAS + durable pendingBids journal + idempotent reconciliation
-            await reconcilePendingBids(auctionId);
-
-            const auction = await Auction.findById(auctionId).select('+activeProxy +pendingBids');
-            if (!auction) {
-                return { ok: false, status: 404, error: 'Auction not found' };
-            }
-
-            const rivalLegacyBid = await Bid.findOne({
-                auction: auction._id,
-                bidder: { $ne: bidderObjectId },
-                maxAutoBidAmount: { $exists: true, $gt: 0 },
-            })
-                .sort({ maxAutoBidAmount: -1, createdAt: 1 })
-                .select('bidder maxAutoBidAmount createdAt')
-                .lean();
-
-            const plan = computeBidTransition({
-                auction,
-                rivalLegacyBid,
-                bidderObjectId,
-                bidderId,
-                inputAmount: input.amount,
-                maxAutoBidAmount: input.maxAutoBidAmount,
-                buyNow,
-                ipAddress,
-                now,
-            });
-
-            if ('ok' in plan && !plan.ok) {
-                return plan;
-            }
-
-            const transition = plan as ComputedTransition;
-            const filter: Record<string, unknown> = {
-                _id: auction._id,
-                status: transition.expectedStatus,
-                endTime: { $gt: now },
-                seller: { $ne: bidderObjectId },
-                ...revisionMatchFilter(transition.expectedRevision),
-            };
-
-            const setDoc: Record<string, unknown> = {
-                currentPrice: transition.finalPrice,
-                totalBids: transition.finalTotalBids,
-                winner: transition.finalWinnerId,
-                winningBidSeq: transition.finalWinningBidSeq,
-                status: transition.finalStatus,
-                endTime: transition.finalEndTime,
-                revision: transition.nextRevision,
-            };
-            const updateOp: Record<string, unknown> = {
-                $set: setDoc,
-                $push: { pendingBids: { $each: transition.entries } },
-            };
-            if (transition.nextActiveProxy) {
-                setDoc.activeProxy = transition.nextActiveProxy;
-            } else if (buyNow) {
-                updateOp.$unset = { activeProxy: '' };
-            }
-
-            const locked = await Auction.findOneAndUpdate(filter, updateOp, { new: true });
-            if (!locked) {
-                lastConflictFailure = {
-                    ok: false,
-                    status: 409,
-                    error: 'Another bid was placed just before yours.',
-                };
-                await new Promise((r) => setTimeout(r, 10 + attempt * 10));
+            if (err instanceof RevisionConflictError || isRetryableMongoConflict(err)) {
+                await new Promise((r) => setTimeout(r, 15 + attempt * 10));
                 continue;
             }
-
-            committed = transition;
-
-            if (!options?.__failStandaloneMaterialize) {
-                await reconcilePendingBids(auction._id);
-            }
-
-            if (buyNow) {
-                await User.updateOne({ _id: bidderObjectId }, { $inc: { totalAuctionsWon: 1 } }).catch(() => {});
-            }
+            throw err;
+        } finally {
+            await session.endSession();
         }
 
         if (!committed) {
             continue;
         }
 
-        // Post-commit side effects (notifications + ordered broadcast with monotonic revision)
         const finalTx: ComputedTransition = committed;
 
         let finalWinnerName = bidderUsername;
@@ -745,7 +645,6 @@ export async function placeServerAuthoritativeBid(
         };
     }
 
-    // Exhausted retries — return fresh 409 Conflict
     const latest = await Auction.findById(auctionId).select(
         'status endTime startingPrice currentPrice bidIncrement totalBids'
     );
@@ -753,15 +652,13 @@ export async function placeServerAuthoritativeBid(
         return { ok: false, status: 409, error: 'Auction is no longer accepting bids' };
     }
     const latestMin = getMinimumBid(latest);
-    return (
-        lastConflictFailure || {
-            ok: false,
-            status: 409,
-            error: `Another bid was placed just before yours. Minimum bid is now $${latestMin.toFixed(2)}.`,
-            currentPrice: latest.currentPrice,
-            minimumBid: latestMin,
-        }
-    );
+    return {
+        ok: false,
+        status: 409,
+        error: `Another bid was placed just before yours. Minimum bid is now $${latestMin.toFixed(2)}.`,
+        currentPrice: latest.currentPrice,
+        minimumBid: latestMin,
+    };
 }
 
 export function sanitizeBidForClient(bid: Record<string, unknown>): Record<string, unknown> {

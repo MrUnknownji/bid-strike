@@ -19,17 +19,6 @@ export interface IActiveProxy {
     createdAt: Date;
 }
 
-export interface IPendingBidEntry {
-    bidId: Types.ObjectId;
-    seq: number;
-    bidder: Types.ObjectId;
-    amount: number;
-    isAutoBid: boolean;
-    maxAutoBidAmount?: number;
-    timestamp: Date;
-    ipAddress?: string;
-}
-
 export interface IAuction extends Document {
     title: string;
     description: string;
@@ -57,10 +46,12 @@ export interface IAuction extends Document {
     revision: number;
     winningBidSeq: number;
     activeProxy?: IActiveProxy;
-    pendingBids?: IPendingBidEntry[];
     settlementStatus?: 'unpaid' | 'pending' | 'paid';
+    settlementGeneration?: number;
     settlementKey?: string;
+    settlementLeaseExpiresAt?: Date;
     settlementSessionId?: string;
+    settlementSessionUrl?: string;
     settlementTransactionId?: Types.ObjectId;
     createdAt: Date;
     updatedAt: Date;
@@ -83,17 +74,6 @@ const ActiveProxySchema = new Schema<IActiveProxy>({
     maxAmount: { type: Number, required: true, min: 0 },
     seq: { type: Number, required: true, min: 1 },
     createdAt: { type: Date, default: Date.now },
-}, { _id: false });
-
-const PendingBidEntrySchema = new Schema<IPendingBidEntry>({
-    bidId: { type: Schema.Types.ObjectId, required: true },
-    seq: { type: Number, required: true },
-    bidder: { type: Schema.Types.ObjectId, ref: 'User', required: true },
-    amount: { type: Number, required: true, min: 0 },
-    isAutoBid: { type: Boolean, default: false },
-    maxAutoBidAmount: Number,
-    timestamp: { type: Date, default: Date.now },
-    ipAddress: String,
 }, { _id: false });
 
 const AuctionSchema = new Schema<IAuction>({
@@ -123,14 +103,16 @@ const AuctionSchema = new Schema<IAuction>({
     revision: { type: Number, default: 0 },
     winningBidSeq: { type: Number, default: 0 },
     activeProxy: { type: ActiveProxySchema, select: false },
-    pendingBids: { type: [PendingBidEntrySchema], default: undefined, select: false },
     settlementStatus: {
         type: String,
         enum: ['unpaid', 'pending', 'paid'],
         default: 'unpaid',
     },
+    settlementGeneration: { type: Number, default: 0, select: false },
     settlementKey: { type: String, select: false },
+    settlementLeaseExpiresAt: { type: Date, select: false },
     settlementSessionId: { type: String, select: false },
+    settlementSessionUrl: { type: String, select: false },
     settlementTransactionId: { type: Schema.Types.ObjectId, ref: 'Transaction' },
 }, { timestamps: true });
 

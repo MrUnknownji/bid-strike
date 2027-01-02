@@ -16,9 +16,11 @@ function sanitizePublicAuction(auction: Record<string, unknown>) {
     const safe = { ...auction };
     delete safe.reservePrice;
     delete safe.activeProxy;
-    delete safe.pendingBids;
+    delete safe.settlementGeneration;
     delete safe.settlementKey;
+    delete safe.settlementLeaseExpiresAt;
     delete safe.settlementSessionId;
+    delete safe.settlementSessionUrl;
 
     return {
         ...safe,
