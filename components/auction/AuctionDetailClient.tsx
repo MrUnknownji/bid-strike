@@ -135,7 +135,7 @@ export default function AuctionDetailClient({ id, initialAuction }: AuctionDetai
         effectiveStatus === 'cancelled';
 
     const isOwner = Boolean(user && auction.seller._id === user.id);
-    const isWinner = Boolean(user && auction.winner?._id === user.id && isEnded);
+    const isWinner = Boolean(user && auction.winner?._id === user.id && effectiveStatus === 'sold');
     const lotCode = formatLotCode(auction._id);
 
     const handleCountdownEnd = () => {

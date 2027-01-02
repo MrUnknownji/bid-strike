@@ -64,26 +64,40 @@ export async function PUT(request: NextRequest) {
             return NextResponse.json({ error: 'Valid Auction ID and action are required' }, { status: 400 });
         }
 
+        let filter: Record<string, unknown> = { _id: auctionId };
         let update: Record<string, unknown> = {};
         switch (action) {
             case 'feature':
-                update = { isFeatured: true };
+                update = { $set: { isFeatured: true } };
                 break;
             case 'unfeature':
-                update = { isFeatured: false };
+                update = { $set: { isFeatured: false } };
                 break;
             case 'cancel':
-                update = { status: 'cancelled' };
+                filter = { _id: auctionId, status: { $ne: 'sold' } };
+                update = {
+                    $set: { status: 'cancelled' },
+                    $unset: { winner: '', activeProxy: '' },
+                    $inc: { revision: 1 },
+                };
                 break;
             default:
                 return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
         }
 
-        const auction = await Auction.findByIdAndUpdate(auctionId, update, { new: true })
-            .select('title status isFeatured');
+        const auction = await Auction.findOneAndUpdate(filter, update, { new: true }).select(
+            'title status isFeatured'
+        );
 
         if (!auction) {
-            return NextResponse.json({ error: 'Auction not found' }, { status: 404 });
+            const exists = await Auction.findById(auctionId).select('status').lean();
+            if (!exists) {
+                return NextResponse.json({ error: 'Auction not found' }, { status: 404 });
+            }
+            return NextResponse.json(
+                { error: 'Cannot cancel an auction that has already been sold' },
+                { status: 409 }
+            );
         }
 
         return NextResponse.json({ message: 'Auction updated', auction });
@@ -106,9 +120,20 @@ export async function DELETE(request: NextRequest) {
             return NextResponse.json({ error: 'Valid Auction ID is required' }, { status: 400 });
         }
 
-        const auction = await Auction.findByIdAndDelete(auctionId);
+        const auction = await Auction.findOneAndDelete({
+            _id: auctionId,
+            status: { $ne: 'sold' },
+            settlementStatus: { $ne: 'paid' },
+        });
         if (!auction) {
-            return NextResponse.json({ error: 'Auction not found' }, { status: 404 });
+            const exists = await Auction.findById(auctionId).select('status settlementStatus').lean();
+            if (!exists) {
+                return NextResponse.json({ error: 'Auction not found' }, { status: 404 });
+            }
+            return NextResponse.json(
+                { error: 'Cannot delete a sold or settled auction' },
+                { status: 409 }
+            );
         }
 
         return NextResponse.json({ message: 'Auction deleted' });

@@ -11,6 +11,7 @@ export interface BidUpdate {
     totalBids?: number;
     endTime?: string;
     status?: string;
+    revision?: number;
 }
 
 export type RealtimeMode = 'connected' | 'reconnecting' | 'polling';

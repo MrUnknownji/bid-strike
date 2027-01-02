@@ -82,9 +82,9 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: 'Auction not found' }, { status: 404 });
         }
 
-        if (auction.status !== 'sold' && auction.status !== 'ended') {
+        if (auction.status !== 'sold') {
             return NextResponse.json(
-                { error: 'Reviews can only be submitted after an auction completes' },
+                { error: 'Reviews can only be submitted after an auction completes with a winning sale' },
                 { status: 400 }
             );
         }

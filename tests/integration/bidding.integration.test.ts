@@ -328,4 +328,47 @@ describe('Server-Authoritative Bidding, Privacy, Settlement & Reviews (MongoDB)'
         );
         expect(validReview.status).toBe(201);
     });
+
+    test('standalone single-document journal recovers missing Bid projection on next read', async () => {
+        const auction = await Auction.create({
+            title: 'Standalone Recovery Chronometer',
+            description: 'Verifies durable pendingBids reconciliation on standalone MongoDB.',
+            condition: 'like-new',
+            seller: seller._id,
+            startingPrice: 300,
+            currentPrice: 300,
+            bidIncrement: 25,
+            startTime: new Date(Date.now() - 60_000),
+            endTime: new Date(Date.now() + 3600_000),
+            status: 'active',
+        });
+
+        const res = await placeServerAuthoritativeBid(
+            {
+                auctionId: auction._id.toString(),
+                bidderId: bidderA._id.toString(),
+                bidderUsername: bidderA.username,
+                amount: 325,
+            },
+            { __failStandaloneMaterialize: true }
+        );
+        expect(res.ok).toBe(true);
+
+        // Bid collection has 0 rows right after simulated post-commit crash, while Auction holds pendingBids
+        expect(await Bid.countDocuments({ auction: auction._id })).toBe(0);
+
+        // Next public history read reconciles pendingBids idempotently into Bid collection
+        const historyRes = await getAuctionBidHistory(
+            new NextRequest(`http://localhost:3000/api/bids/auction/${auction._id}`),
+            { params: Promise.resolve({ auctionId: auction._id.toString() }) }
+        );
+        expect(historyRes.status).toBe(200);
+        const historyJson = await historyRes.json();
+        expect(historyJson.bids.length).toBe(1);
+        expect(historyJson.bids[0].amount).toBe(325);
+        expect(historyJson.bids[0].isWinning).toBe(true);
+
+        const healedAuction = await Auction.findById(auction._id).select('+pendingBids').lean();
+        expect(healedAuction?.pendingBids?.length || 0).toBe(0);
+    });
 });

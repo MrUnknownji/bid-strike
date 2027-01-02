@@ -11,6 +11,7 @@ export interface BidBroadcastPayload {
         totalBids?: number;
         endTime?: string;
         status?: string;
+        revision?: number;
     };
 }
 

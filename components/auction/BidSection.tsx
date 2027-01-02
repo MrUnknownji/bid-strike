@@ -77,6 +77,7 @@ export default function BidSection({
     const [autoBidEnabled, setAutoBidEnabled] = useState(false);
     const [maxAutoBid, setMaxAutoBid] = useState('');
     const prevPriceRef = useRef(currentPrice);
+    const highestRevisionRef = useRef(0);
 
     useEffect(() => {
         if (currentPrice > prevPriceRef.current) {
@@ -98,6 +99,16 @@ export default function BidSection({
 
     const handleBidUpdate = useCallback(
         (bid: BidUpdate) => {
+            // Drop stale or out-of-order WebSocket broadcasts
+            if (bid.revision !== undefined) {
+                if (bid.revision < highestRevisionRef.current) {
+                    return;
+                }
+                highestRevisionRef.current = bid.revision;
+            } else if (bid.amount < prevPriceRef.current) {
+                return;
+            }
+
             prevPriceRef.current = Math.max(prevPriceRef.current, bid.amount);
             setPrice(bid.amount);
             if (bid.totalBids !== undefined) {

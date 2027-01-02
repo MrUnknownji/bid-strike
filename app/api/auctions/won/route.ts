@@ -15,8 +15,9 @@ export async function GET(request: NextRequest) {
 
         const wonAuctions = await Auction.find({
             winner: auth.user._id,
-            status: { $in: ['sold', 'ended'] },
+            status: 'sold',
         })
+            .select('-reservePrice')
             .populate('seller', 'username avatar rating')
             .sort('-endTime')
             .limit(50)

@@ -3,6 +3,8 @@ import mongoose from 'mongoose';
 interface GlobalMongoose {
     conn: typeof mongoose | null;
     promise: Promise<typeof mongoose> | null;
+    txSupportKey?: string;
+    txSupported?: boolean;
 }
 
 declare global {
@@ -61,6 +63,37 @@ export async function connectDB() {
     } catch (error) {
         cached.promise = null;
         throw error;
+    }
+}
+
+/**
+ * Detects whether the active MongoDB deployment supports multi-document ACID transactions
+ * (replica set or mongos sharded cluster). Cached per connection host:port:db.
+ */
+export async function supportsMongoTransactions(): Promise<boolean> {
+    if (mongoose.connection.readyState !== 1 || !mongoose.connection.db) {
+        return false;
+    }
+
+    const connKey = `${mongoose.connection.host}:${mongoose.connection.port}/${mongoose.connection.name}`;
+    if (!global.mongoose) {
+        global.mongoose = { conn: null, promise: null };
+    }
+
+    if (global.mongoose.txSupportKey === connKey && typeof global.mongoose.txSupported === 'boolean') {
+        return global.mongoose.txSupported;
+    }
+
+    try {
+        const hello = await mongoose.connection.db.admin().command({ hello: 1 });
+        const supported = Boolean(hello?.setName || hello?.msg === 'isdbgrid');
+        global.mongoose.txSupportKey = connKey;
+        global.mongoose.txSupported = supported;
+        return supported;
+    } catch {
+        global.mongoose.txSupportKey = connKey;
+        global.mongoose.txSupported = false;
+        return false;
     }
 }
 

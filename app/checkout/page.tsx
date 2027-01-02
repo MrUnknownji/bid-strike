@@ -39,7 +39,9 @@ interface CheckoutAuction {
 
 interface PaymentStatusResponse {
     stripeConfigured: boolean;
-    stripeMode: 'test' | 'live' | 'sandbox';
+    stripeMode: 'test' | 'live' | 'sandbox' | 'unavailable';
+    sandboxAllowed?: boolean;
+    checkoutAvailable?: boolean;
     transaction?: {
         _id: string;
         paymentStatus: string;
@@ -176,24 +178,40 @@ function CheckoutContent() {
         );
     }
 
-    const isWinner = user && auction.winner?._id === user.id;
+    const isWinner = Boolean(user && auction.winner?._id === user.id && auction.status === 'sold');
+    const checkoutAvailable = paymentStatus ? paymentStatus.checkoutAvailable !== false : true;
 
     return (
         <div className="max-w-4xl mx-auto px-4 py-8 sm:py-10 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h1 className="font-display text-3xl font-semibold">Order settlement</h1>
+                    <h1 className="font-display text-3xl font-bold">Order settlement</h1>
                     <p className="text-sm text-muted-foreground mt-1">
-                        Review delivery details and complete test/sandbox checkout.
+                        {paymentStatus?.stripeConfigured
+                            ? 'Review delivery details and continue to Stripe Checkout.'
+                            : checkoutAvailable
+                              ? 'Review delivery details and complete simulated sandbox checkout (no real charge).'
+                              : 'Checkout is currently unavailable until a payment provider is configured.'}
                     </p>
                 </div>
-                <Badge variant="secondary" className="gap-1.5">
+                <Badge variant={checkoutAvailable ? 'secondary' : 'destructive'} className="gap-1.5">
                     <ShieldCheck className="w-3.5 h-3.5 text-primary" />
                     {paymentStatus?.stripeConfigured
                         ? `Stripe ${paymentStatus.stripeMode.toUpperCase()} mode`
-                        : 'Sandbox test checkout (no real charge)'}
+                        : checkoutAvailable
+                          ? 'Simulated Sandbox Mode (No real charge)'
+                          : 'Payment gateway not configured'}
                 </Badge>
             </div>
+
+            {!checkoutAvailable && (
+                <div role="alert" className="flex items-start gap-2.5 p-4 rounded-[2px] bg-[var(--danger-soft)] border border-destructive/30 text-sm text-destructive">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                        Payment checkout is disabled in this environment because Stripe is not configured and simulated sandbox mode is off.
+                    </span>
+                </div>
+            )}
 
             {error && (
                 <div role="alert" className="flex items-start gap-2 p-3.5 text-sm text-destructive bg-destructive/10 rounded-lg border border-destructive/20">
@@ -353,8 +371,8 @@ function CheckoutContent() {
 
                         <Button
                             type="submit"
-                            className="w-full gap-2 h-11"
-                            disabled={isSubmitting || alreadyPaid || !isWinner}
+                            className="w-full gap-2 h-11 font-bold"
+                            disabled={isSubmitting || alreadyPaid || !isWinner || !checkoutAvailable}
                         >
                             {isSubmitting ? (
                                 <>
@@ -366,7 +384,9 @@ function CheckoutContent() {
                                     <CreditCard className="h-4 w-4" />
                                     {paymentStatus?.stripeConfigured
                                         ? 'Continue to Stripe Test Checkout'
-                                        : 'Complete Sandbox Settlement'}
+                                        : checkoutAvailable
+                                          ? 'Complete Simulated Sandbox Settlement'
+                                          : 'Checkout Unavailable'}
                                 </>
                             )}
                         </Button>

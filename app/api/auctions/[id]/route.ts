@@ -7,6 +7,26 @@ import { isSafeHttpUrl, isValidObjectId } from '@/lib/utils/security';
 
 const EDIT_BUFFER_MINUTES = 30;
 
+function sanitizePublicAuction(auction: Record<string, unknown>) {
+    const reservePrice = typeof auction.reservePrice === 'number' ? auction.reservePrice : undefined;
+    const totalBids = Number(auction.totalBids || 0);
+    const currentPrice = Number(auction.currentPrice || 0);
+    const reserveMet = !reservePrice || (totalBids > 0 && currentPrice >= reservePrice);
+
+    const safe = { ...auction };
+    delete safe.reservePrice;
+    delete safe.activeProxy;
+    delete safe.pendingBids;
+    delete safe.settlementKey;
+    delete safe.settlementSessionId;
+
+    return {
+        ...safe,
+        hasReserve: Boolean(reservePrice),
+        reserveMet,
+    };
+}
+
 export async function GET(
     request: NextRequest,
     { params }: { params: Promise<{ id: string }> }
@@ -34,19 +54,9 @@ export async function GET(
             return NextResponse.json({ error: 'Auction not found' }, { status: 404 });
         }
 
-        const reserveMet =
-            !auction.reservePrice ||
-            (auction.totalBids > 0 && auction.currentPrice >= auction.reservePrice);
-
-        // Do not expose secret reservePrice number publicly; only expose boolean reserve state
-        const publicAuction = {
-            ...auction,
-            hasReserve: Boolean(auction.reservePrice),
-            reserveMet,
-            reservePrice: undefined,
-        };
-
-        return NextResponse.json({ auction: publicAuction });
+        return NextResponse.json({
+            auction: sanitizePublicAuction(auction as unknown as Record<string, unknown>),
+        });
     } catch (error) {
         console.error('Get auction error:', error);
         return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -72,25 +82,25 @@ export async function PUT(
             return NextResponse.json({ error: 'Invalid payload' }, { status: 400 });
         }
 
-        const auction = await Auction.findById(id);
-        if (!auction) {
+        const existing = await Auction.findById(id).select('seller status startTime endTime totalBids');
+        if (!existing) {
             return NextResponse.json({ error: 'Auction not found' }, { status: 404 });
         }
 
-        if (auction.seller.toString() !== auth.user._id.toString() && auth.user.role !== 'admin') {
+        const isAdmin = auth.user.role === 'admin';
+        if (existing.seller.toString() !== auth.user._id.toString() && !isAdmin) {
             return NextResponse.json({ error: 'Not authorized' }, { status: 403 });
         }
 
         const now = new Date();
-        const startTime = new Date(auction.startTime);
-        const minutesUntilStart = (startTime.getTime() - now.getTime()) / (1000 * 60);
+        const bufferTime = new Date(now.getTime() + EDIT_BUFFER_MINUTES * 60 * 1000);
 
-        if (auction.status === 'ended' || auction.status === 'sold' || auction.status === 'cancelled') {
+        if (existing.status === 'ended' || existing.status === 'sold' || existing.status === 'cancelled') {
             return NextResponse.json({ error: 'Cannot edit closed auction' }, { status: 400 });
         }
 
-        if (auction.status === 'active') {
-            if (auction.totalBids > 0) {
+        if (existing.status === 'active') {
+            if (existing.totalBids > 0) {
                 return NextResponse.json(
                     { error: 'Cannot edit auction with active bids' },
                     { status: 400 }
@@ -102,7 +112,7 @@ export async function PUT(
             );
         }
 
-        if (auction.status === 'scheduled' && minutesUntilStart < EDIT_BUFFER_MINUTES) {
+        if (existing.status === 'scheduled' && existing.startTime < bufferTime) {
             return NextResponse.json(
                 { error: `Cannot edit within ${EDIT_BUFFER_MINUTES} minutes of start time` },
                 { status: 400 }
@@ -138,8 +148,7 @@ export async function PUT(
                 (url): url is string =>
                     typeof url === 'string' && (isSafeHttpUrl(url) || url.startsWith('/'))
             );
-            const thumbIdx =
-                typeof body.thumbnailIndex === 'number' ? body.thumbnailIndex : 0;
+            const thumbIdx = typeof body.thumbnailIndex === 'number' ? body.thumbnailIndex : 0;
             if (thumbIdx > 0 && thumbIdx < safeImages.length) {
                 const [thumb] = safeImages.splice(thumbIdx, 1);
                 safeImages.unshift(thumb);
@@ -149,7 +158,6 @@ export async function PUT(
 
         if (updates.startTime) {
             const newStart = new Date(updates.startTime as string);
-            const bufferTime = new Date(now.getTime() + EDIT_BUFFER_MINUTES * 60 * 1000);
             if (Number.isNaN(newStart.getTime()) || newStart < bufferTime) {
                 return NextResponse.json(
                     { error: `Start time must be at least ${EDIT_BUFFER_MINUTES} minutes from now` },
@@ -159,7 +167,7 @@ export async function PUT(
             updates.startTime = newStart;
         }
 
-        const effectiveStart = (updates.startTime as Date | undefined) || auction.startTime;
+        const effectiveStart = (updates.startTime as Date | undefined) || existing.startTime;
         if (updates.endTime) {
             const newEnd = new Date(updates.endTime as string);
             if (Number.isNaN(newEnd.getTime()) || newEnd <= effectiveStart) {
@@ -180,8 +188,37 @@ export async function PUT(
             updates.currentPrice = updates.startingPrice;
         }
 
-        const updated = await Auction.findByIdAndUpdate(id, updates, { new: true });
-        return NextResponse.json({ message: 'Auction updated', auction: updated });
+        // Atomic conditional guard prevents edit racing against auction activation or a simultaneous first bid
+        const atomicFilter: Record<string, unknown> = {
+            _id: id,
+            totalBids: 0,
+            ...(isAdmin ? {} : { seller: auth.user._id }),
+            $or: [
+                { status: 'draft' },
+                { status: 'scheduled', startTime: { $gte: bufferTime } },
+            ],
+        };
+
+        const updated = await Auction.findOneAndUpdate(
+            atomicFilter,
+            {
+                $set: updates,
+                $inc: { revision: 1 },
+            },
+            { new: true }
+        ).lean();
+
+        if (!updated) {
+            return NextResponse.json(
+                { error: 'Auction can no longer be edited because bidding opened or bids already exist' },
+                { status: 409 }
+            );
+        }
+
+        return NextResponse.json({
+            message: 'Auction updated',
+            auction: sanitizePublicAuction(updated as unknown as Record<string, unknown>),
+        });
     } catch (error) {
         console.error('Update auction error:', error);
         return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -202,23 +239,30 @@ export async function DELETE(
         }
 
         await connectDB();
-        const auction = await Auction.findById(id);
-        if (!auction) {
-            return NextResponse.json({ error: 'Auction not found' }, { status: 404 });
-        }
 
-        if (auction.seller.toString() !== auth.user._id.toString() && auth.user.role !== 'admin') {
-            return NextResponse.json({ error: 'Not authorized' }, { status: 403 });
-        }
+        const isAdmin = auth.user.role === 'admin';
+        // Atomic conditional delete prevents deleting an auction that simultaneously received its first bid or sold
+        const deleted = await Auction.findOneAndDelete({
+            _id: id,
+            totalBids: 0,
+            status: { $nin: ['sold'] },
+            ...(isAdmin ? {} : { seller: auth.user._id }),
+        });
 
-        if ((auction.status === 'active' && auction.totalBids > 0) || auction.status === 'sold') {
+        if (!deleted) {
+            const existing = await Auction.findById(id).select('seller status totalBids').lean();
+            if (!existing) {
+                return NextResponse.json({ error: 'Auction not found' }, { status: 404 });
+            }
+            if (existing.seller.toString() !== auth.user._id.toString() && !isAdmin) {
+                return NextResponse.json({ error: 'Not authorized' }, { status: 403 });
+            }
             return NextResponse.json(
                 { error: 'Cannot delete an auction with active bids or a completed sale' },
-                { status: 400 }
+                { status: 409 }
             );
         }
 
-        await Auction.findByIdAndDelete(id);
         return NextResponse.json({ message: 'Auction deleted' });
     } catch (error) {
         console.error('Delete auction error:', error);

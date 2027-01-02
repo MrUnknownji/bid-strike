@@ -147,7 +147,7 @@ export async function GET(request: NextRequest) {
             query.$or = orConditions;
         }
 
-        const [total, auctions] = await Promise.all([
+        const [total, rawAuctions] = await Promise.all([
             Auction.countDocuments(query),
             Auction.find(query)
                 .populate('seller', 'username avatar rating')
@@ -157,6 +157,26 @@ export async function GET(request: NextRequest) {
                 .limit(limit)
                 .lean(),
         ]);
+
+        // Strip secret reservePrice and internal fields from public catalog responses
+        const auctions = rawAuctions.map((doc) => {
+            const record = doc as unknown as Record<string, unknown>;
+            const reservePrice =
+                typeof record.reservePrice === 'number' ? record.reservePrice : undefined;
+            const totalBids = Number(record.totalBids || 0);
+            const currentPrice = Number(record.currentPrice || 0);
+            const safe = { ...record };
+            delete safe.reservePrice;
+            delete safe.activeProxy;
+            delete safe.pendingBids;
+            delete safe.settlementKey;
+            delete safe.settlementSessionId;
+            return {
+                ...safe,
+                hasReserve: Boolean(reservePrice),
+                reserveMet: !reservePrice || (totalBids > 0 && currentPrice >= reservePrice),
+            };
+        });
 
         return NextResponse.json({
             auctions,
